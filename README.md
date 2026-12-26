@@ -1,11 +1,11 @@
-# pi-jetbrains-diff
+# PiJetbrainsDiff
 
 Shows every `edit` and `write` that pi proposes in a JetBrains IDE's diff viewer, and applies it only when you accept.
 
 ## Use
 
 ```
-pi -e ~/export/pi-jetbrains-diff
+pi -e ~/export/PiJetbrainsDiff
 ```
 
 or add the directory to `extensions` in `~/.pi/agent/settings.json`. `/ide-diff` reports which IDE window is in use; `/ide-diff off` and `/ide-diff on` toggle review for the session.
