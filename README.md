@@ -43,6 +43,15 @@ The IDE plugin runs an MCP server over WebSocket, the protocol of the Claude Cod
 
 The Claude Code plugin also offers `openFile`, `open_files`, `get_all_opened_file_paths`, `reformat_file` and `getDiagnostics`.
 
+## Focus: what the pi plugin must do differently
+
+The Claude Code plugin opens each diff with `DiffManagerEx.showDiffBuiltin` and then calls `requestFocus()` on a button. Observed in Rider, with pi in the project's terminal:
+
+- The diff takes keyboard focus from the terminal the moment it opens.
+- When you are working in another project window, the diff's project window comes to the front, and keystrokes meant for the other window go into the diff's editable pane.
+
+The pi plugin opens a diff as an editor tab in its own project's window without requesting focus or raising the window, and shows pending reviews in that window's status bar. A shortcut moves to the next pending diff.
+
 ## Development
 
 - `probe.mjs`: `node probe.mjs list` lists the IDE's tools; `node probe.mjs diff <file> <contents>` opens one diff and prints the answer.
