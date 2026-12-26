@@ -50,7 +50,10 @@ The Claude Code plugin opens each diff with `DiffManagerEx.showDiffBuiltin` and 
 - The diff takes keyboard focus from the terminal the moment it opens.
 - When you are working in another project window, the diff's project window comes to the front, and keystrokes meant for the other window go into the diff's editable pane.
 
-The pi plugin opens a diff as an editor tab in its own project's window without requesting focus or raising the window, and shows pending reviews in that window's status bar. A shortcut moves to the next pending diff.
+The pi plugin shows each diff at once, looking as it does in the Claude plugin, but never moves keyboard focus and never raises a window:
+
+- **The diff opens as the selected editor tab** in its project's window, so it is visible immediately. It opens with `requestFocus = false`, so the keyboard stays in the terminal or wherever you were typing.
+- **A diff for a project window you are not in opens in that window, which stays behind.** The app icon gets a badge (`AppIcon.setTextBadge`) counting pending diffs in unfocused windows: on the macOS dock icon, on the project's taskbar entry elsewhere. The badge clears when that window gains focus or its diffs are resolved.
 
 ## Development
 
