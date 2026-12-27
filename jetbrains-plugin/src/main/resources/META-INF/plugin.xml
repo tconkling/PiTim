@@ -1,0 +1,14 @@
+<idea-plugin>
+    <description><![CDATA[
+        Shows every edit and write that the pi coding agent proposes in the IDE diff
+        viewer, and lets you accept, edit or reject it. Diffs open as editor tabs without taking keyboard focus or
+        raising the window; a badge on the app icon counts diffs waiting in windows you are not in.
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends optional="true" config-file="pi-terminal.xml">org.jetbrains.plugins.terminal</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <postStartupActivity implementation="dev.pi.jetbrainsdiff.PiStartupActivity"/>
+    </extensions>
+</idea-plugin>

@@ -1,1 +1,5 @@
 node_modules/
+jetbrains-plugin/build/
+jetbrains-plugin/.gradle/
+jetbrains-plugin/.intellijPlatform/
+jetbrains-plugin/.kotlin/

@@ -30,7 +30,7 @@ The IDE plugin runs an MCP server over WebSocket, the protocol of the Claude Cod
 
   | Plugin | Lock dir | Port env var | Auth header |
   |---|---|---|---|
-  | pi (planned) | `~/.pi/ide` | `PI_IDE_PORT` | `X-Pi-Ide-Authorization` |
+  | pi (`jetbrains-plugin/`) | `~/.pi/ide` | `PI_IDE_PORT` | `X-Pi-Ide-Authorization` |
   | Claude Code | `~/.claude/ide` | `CLAUDE_CODE_SSE_PORT` | `X-Claude-Code-Ide-Authorization` |
 
 - **Connection.** `ws://127.0.0.1:<port>/`, subprotocol `mcp`, auth header carrying `authToken`. Then MCP `initialize` and `notifications/initialized`. The server sends `ping` requests while a diff waits and gives up on a client that doesn't answer them.
@@ -55,8 +55,20 @@ The pi plugin shows each diff at once, looking as it does in the Claude plugin, 
 - **The diff opens as the selected editor tab** in its project's window, so it is visible immediately. It opens with `requestFocus = false`, so the keyboard stays in the terminal or wherever you were typing.
 - **A diff for a project window you are not in opens in that window, which stays behind.** The app icon gets a badge (`AppIcon.setTextBadge`) counting pending diffs in unfocused windows: on the macOS dock icon, on the project's taskbar entry elsewhere. The badge clears when that window gains focus or its diffs are resolved.
 
+## The pi plugin
+
+`jetbrains-plugin/` is the IDE side: a Kotlin plugin for any IntelliJ-based IDE from 2026.1 (build 261) on, Rider included. It serves the protocol above with only `openDiff` and `close_tab`, and needs no libraries beyond the platform (its WebSocket server is a small RFC 6455 implementation over a plain socket).
+
+- `PiIdeServer`: one per project window. Listens on a free port on 127.0.0.1, writes `~/.pi/ide/<port>.lock` (mode 600; the project folder, its content roots and their real paths), rewrites it when content roots change, deletes it on close or JVM exit, and deletes lock files of dead IDE processes.
+- `McpConnection`: JSON-RPC over one WebSocket. Pings the client every 10 s while a diff waits and drops it after 35 s of silence; a dropped or closed client's diffs close.
+- `DiffReviews`: opens each diff as a `ChainDiffVirtualFile` with `FileEditorManager.openFile(file, focusEditor = false)`. Left: the file as the IDE has it (empty for a new file), read-only. Right: the proposal, editable. Accept and Reject sit in the diff toolbar and in a one-row panel under the diff. A second `openDiff` with a tab name already open replaces that diff, which answers `DIFF_REJECTED`.
+- `PendingBadge`: the badge. `AppIcon.setErrorBadge` does nothing while any window of the IDE is active, so on macOS it sets the dock badge through `java.awt.Taskbar`, elsewhere it calls `AppIcon`'s per-frame `_setTextBadge` by reflection.
+- `PiTerminalCustomizer`: a `ShellExecOptionsCustomizer` (optional dependency on the terminal plugin) that sets `PI_IDE_PORT`.
+
+Build with `./gradlew buildPlugin` in `jetbrains-plugin/` (needs a JDK 21+, e.g. `JAVA_HOME=/Applications/Rider.app/Contents/jbr/Contents/Home`). The plugin is `jetbrains-plugin/build/distributions/pi-jetbrains-diff-0.1.0.zip`; install it with Settings | Plugins | ⚙ | Install Plugin from Disk. `./gradlew runLocalIde -PlocalIde=/Applications/Rider.app -PopenProject=<dir>` runs it in a sandboxed copy of an installed IDE.
+
 ## Development
 
-- `probe.mjs`: `node probe.mjs list` lists the IDE's tools; `node probe.mjs diff <file> <contents>` opens one diff and prints the answer.
+- `probe.mjs` talks to the Claude Code plugin: `node probe.mjs list` lists the IDE's tools; `node probe.mjs diff <file> <contents>` opens one diff and prints the answer.
 - `harness.ts`: `node harness.ts` drives the overridden tools against the live IDE through three manual cases (CRLF+BOM edit, new file, closed tab).
 - `npx tsc -p .` type-checks. `node_modules/@earendil-works/pi-coding-agent` must link to a pi install for that and for the harness.

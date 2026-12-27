@@ -1,0 +1,5 @@
+<idea-plugin>
+    <extensions defaultExtensionNs="org.jetbrains.plugins.terminal">
+        <shellExecOptionsCustomizer implementation="dev.pi.jetbrainsdiff.PiTerminalCustomizer"/>
+    </extensions>
+</idea-plugin>
