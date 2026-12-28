@@ -70,6 +70,20 @@ class IdeServerTest {
         assertEquals(emptyList(), openTabs())
     }
 
+    /** The left side of a diff is the file as it is on disk, even if the IDE loaded the file before it changed. */
+    @Test
+    fun `a diff shows contents written to disk outside the IDE`() {
+        val file = createFile("changed.txt", "old\n")
+        pi.openDiff(file, "first proposal\n", "first")
+        waitForDiff("first")
+        pi.call("close_tab", "tab_name" to "first").await()
+
+        Files.writeString(file, "written outside the IDE\n")
+        pi.openDiff(file, "second proposal\n", "second")
+
+        assertEquals("written outside the IDE\n", (waitForDiff("second").contents[0] as DocumentContent).document.text)
+    }
+
     /** Closing the tab without choosing rejects the change. The file under review doesn't exist yet. */
     @Test
     fun `closing the tab of a new file's diff rejects it`() {
