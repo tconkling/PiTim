@@ -7,18 +7,21 @@ import {
 	type ExtensionAPI,
 	type ExtensionContext,
 	generateDiffString,
+	getMarkdownTheme,
 	renderDiff,
 	type ToolDefinition,
 	type WriteOperations,
 } from "@earendil-works/pi-coding-agent";
 import { createTwoFilesPatch, diffLines } from "diff";
-import { type Component, Container, matchesKey, Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { type Component, Container, Markdown, matchesKey, Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { Type } from "typebox";
 import { findIde, type IdeReview, openReview, type ReviewVerdict } from "./ide-client.ts";
 import { isReadOnlyCommand } from "./read-only-bash.ts";
 
 const STATUS_KEY = "ide-diff";
 const MODE_STATUS_KEY = "ide-diff-mode";
 const CYCLE_KEY = "shift+tab";
+const EXIT_PLAN_TOOL = "exit_plan";
 
 /** auto applies edits without review, manual reviews each one in the IDE, plan is read-only. */
 type Mode = "auto" | "manual" | "plan";
@@ -38,7 +41,8 @@ const MODE_PROMPTS: Partial<Record<Mode, string>> = {
 	plan: `Plan mode is active: the user wants a plan, not changes.
 - Explore with read-only tools and commands. The edit and write tools are blocked, and anything not known to be read-only needs the user's approval.
 - Don't work around this, for example by writing files through bash.
-- Ask about unclear requirements, then present a concrete plan and stop. The user leaves plan mode with shift+tab when they want it carried out.`,
+- Ask about unclear requirements first. When the plan is complete, call ${EXIT_PLAN_TOOL} with it. The user approves the plan there, so don't ask for approval in chat.
+- If the user only wants an answer or research, reply in chat without calling ${EXIT_PLAN_TOOL}.`,
 };
 
 /**
@@ -171,23 +175,58 @@ function mergeChanges(base: string, accepted: string, onDisk: string): string | 
 
 type Choice = "yes" | "always" | "no";
 
-const CHOICES: { choice: Choice; label: string }[] = [
-	{ choice: "yes", label: "Yes" },
-	{ choice: "always", label: "Yes, and switch to auto mode (shift+tab)" },
-	{ choice: "no", label: "No, and tell pi what to do differently (esc)" },
-];
+/** A question with a fixed list of answers. */
+interface Question<T> {
+	title: string;
+	// Shown on the line under the title.
+	detail?: string;
+	answers: { answer: T; label: string }[];
+	hint: string;
+	// Picked by `CYCLE_KEY`.
+	cycleKeyAnswer: T;
+	// Picked by esc.
+	cancelAnswer: T;
+}
+
+/** Returns the question whether to apply a change. `ideName` is the IDE that also shows the change, if any. */
+function getEditQuestion(fileName: string, ideName: string | undefined): Question<Choice> {
+	return {
+		title: `Apply this change to ${fileName}?${ideName === undefined ? "" : ` (also open in ${ideName})`}`,
+		answers: [
+			{ answer: "yes", label: "Yes" },
+			{ answer: "always", label: "Yes, and switch to auto mode (shift+tab)" },
+			{ answer: "no", label: "No, and tell pi what to do differently (esc)" },
+		],
+		hint: ideName === undefined ? "1-3 or ↑↓ enter to answer" : "1-3 or ↑↓ enter to answer here, or accept/reject in the IDE",
+		cycleKeyAnswer: "always",
+		cancelAnswer: "no",
+	};
+}
+
+/** Asks whether to carry out a plan. The answer is the mode to continue in. */
+const PLAN_QUESTION: Question<Mode> = {
+	title: "Ready to code?",
+	detail: "Would you like to proceed?",
+	answers: [
+		{ answer: "auto", label: "Yes, and auto-accept edits (shift+tab)" },
+		{ answer: "manual", label: "Yes, manually approve edits" },
+		{ answer: "plan", label: "No, keep planning (esc)" },
+	],
+	hint: "1-3 or ↑↓ enter to answer",
+	cycleKeyAnswer: "auto",
+	cancelAnswer: "plan",
+};
 
 /**
- * Asks in pi's editor slot whether to apply a change: 1-3 picks, arrows and enter select, esc is "no". `ideName` is the
- * IDE that also shows the change, if any. Resolves undefined when `dismiss` fires.
+ * Asks a question in pi's editor slot: digits pick an answer, arrows and enter select one. Resolves undefined when
+ * `dismiss` fires.
  */
-function askInPi(ctx: ExtensionContext, fileName: string, ideName: string | undefined, dismiss: AbortSignal): Promise<Choice | undefined> {
+function askInPi<T>(ctx: ExtensionContext, question: Question<T>, dismiss: AbortSignal): Promise<T | undefined> {
 	if (ctx.mode !== "tui" || dismiss.aborted) {
 		return new Promise(() => {}); // only the IDE can answer
 	}
-	const title = `Apply this change to ${fileName}?${ideName === undefined ? "" : ` (also open in ${ideName})`}`;
-	const hint = ideName === undefined ? "1-3 or ↑↓ enter to answer" : "1-3 or ↑↓ enter to answer here, or accept/reject in the IDE";
-	return ctx.ui.custom<Choice | undefined>(
+	const { title, detail, answers, hint } = question;
+	return ctx.ui.custom<T | undefined>(
 		(tui, theme, keybindings, done) => {
 			let selected = 0;
 			dismiss.addEventListener("abort", () => done(undefined), { once: true });
@@ -195,8 +234,9 @@ function askInPi(ctx: ExtensionContext, fileName: string, ideName: string | unde
 				render(width: number): string[] {
 					const lines = [
 						theme.fg("accent", theme.bold(title)),
+						...(detail === undefined ? [] : [detail]),
 						"",
-						...CHOICES.map(({ label }, i) =>
+						...answers.map(({ label }, i) =>
 							i === selected ? theme.fg("accent", `> ${i + 1}. ${label}`) : `  ${i + 1}. ${label}`,
 						),
 						"",
@@ -207,22 +247,22 @@ function askInPi(ctx: ExtensionContext, fileName: string, ideName: string | unde
 				handleInput(data: string): void {
 					const digit = Number(data);
 					if (matchesKey(data, CYCLE_KEY)) {
-						done("always");
-					} else if (digit >= 1 && digit <= CHOICES.length) {
-						done(CHOICES[digit - 1].choice);
+						done(question.cycleKeyAnswer);
+					} else if (digit >= 1 && digit <= answers.length) {
+						done(answers[digit - 1].answer);
 					} else if (keybindings.matches(data, "app.tools.expand")) {
 						// The editor handles this key, but the prompt has replaced it.
 						ctx.ui.setToolsExpanded(!ctx.ui.getToolsExpanded());
 					} else if (keybindings.matches(data, "tui.select.up") || data === "k") {
-						selected = (selected + CHOICES.length - 1) % CHOICES.length;
+						selected = (selected + answers.length - 1) % answers.length;
 						tui.requestRender();
 					} else if (keybindings.matches(data, "tui.select.down") || data === "j") {
-						selected = (selected + 1) % CHOICES.length;
+						selected = (selected + 1) % answers.length;
 						tui.requestRender();
 					} else if (keybindings.matches(data, "tui.select.confirm")) {
-						done(CHOICES[selected].choice);
+						done(answers[selected].answer);
 					} else if (keybindings.matches(data, "tui.select.cancel")) {
-						done("no");
+						done(question.cancelAnswer);
 					}
 				},
 				invalidate() {},
@@ -241,6 +281,8 @@ export default function (pi: ExtensionAPI) {
 
 	function setMode(next: Mode, ctx: ExtensionContext): void {
 		mode = next;
+		const otherTools = pi.getActiveTools().filter((name) => name !== EXIT_PLAN_TOOL);
+		pi.setActiveTools(mode === "plan" ? [...otherTools, EXIT_PLAN_TOOL] : otherTools);
 		const color = { auto: "warning", manual: "muted", plan: "accent" } as const;
 		ctx.ui.setStatus(MODE_STATUS_KEY, `${ctx.ui.theme.fg(color[mode], MODE_LABELS[mode])}${ctx.ui.theme.fg("dim", ` (${CYCLE_KEY})`)}`);
 	}
@@ -314,7 +356,7 @@ export default function (pi: ExtensionAPI) {
 			if (mode !== "auto") {
 				signal?.addEventListener("abort", dismissPrompt, { once: true });
 				acceptOpenDiffs.add(dismissPrompt);
-				const choice = await askInPi(ctx, path.basename(filePath), undefined, dismiss.signal);
+				const choice = await askInPi(ctx, getEditQuestion(path.basename(filePath), undefined), dismiss.signal);
 				if (signal?.aborted) {
 					throw new Error("Operation aborted");
 				}
@@ -403,7 +445,7 @@ export default function (pi: ExtensionAPI) {
 				signal?.addEventListener("abort", onAbort, { once: true });
 				let verdict: ReviewVerdict;
 				try {
-					const asked = askInPi(ctx, path.basename(filePath), ide.ideName, dismiss.signal);
+					const asked = askInPi(ctx, getEditQuestion(path.basename(filePath), ide.ideName), dismiss.signal);
 					const first = await Promise.race([verdictInIde, asked, acceptedForSession]);
 					dismiss.abort();
 					if (signal?.aborted) {
@@ -548,6 +590,41 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
+	pi.registerTool({
+		name: EXIT_PLAN_TOOL,
+		label: "plan",
+		description: "Show the user your finished plan and ask them to approve it. Plan mode ends if they do.",
+		parameters: Type.Object({ plan: Type.String({ description: "The whole plan, in Markdown" }) }),
+		defaultActive: false,
+		exposure: "model-only",
+		renderCall(args, _theme, _context) {
+			// The plan is missing until the first part of it has streamed in.
+			return new Markdown(args.plan ?? "", 0, 0, getMarkdownTheme());
+		},
+		async execute(_toolCallId, _params, signal, _onUpdate, ctx) {
+			// The user can press `CYCLE_KEY` while the model is writing the plan.
+			if (mode !== "plan") {
+				throw new Error("The user left plan mode before seeing the approval prompt. Ask them whether to carry out this plan.");
+			}
+			const dismiss = signal ?? new AbortController().signal;
+			const choice = await askInPi(ctx, PLAN_QUESTION, dismiss);
+			if (choice === undefined) {
+				throw new Error("Operation aborted");
+			}
+			if (choice === "plan") {
+				ctx.abort();
+				throw new Error("The user wants to keep planning and will tell you what to change. Plan mode is still active.");
+			}
+			setMode(choice, ctx);
+			// The system prompt describes the old mode until the user's next message.
+			const modeNote = MODE_PROMPTS[choice] ?? "Manual mode is on: the user reviews each edit.";
+			return {
+				content: [{ type: "text", text: `The user approved the plan. Plan mode is off. ${modeNote} Carry out the plan.` }],
+				details: undefined,
+			};
+		},
+	});
+
 	pi.registerShortcut(CYCLE_KEY, {
 		description: "Cycle auto, manual and plan mode",
 		handler: (ctx) => setMode(MODES[(MODES.indexOf(mode) + 1) % MODES.length], ctx),
@@ -572,10 +649,10 @@ export default function (pi: ExtensionAPI) {
 		}
 		const { toolName } = event;
 		if (toolName === "edit" || toolName === "write") {
-			return { block: true, reason: "Plan mode is active, so files can't be changed. Present your plan instead." };
+			return { block: true, reason: "Plan mode is active, so files can't be changed. Put the change in your plan instead." };
 		}
 		// Codemode scripts change things only through other tools, and each of those calls comes through here.
-		if (["read", "grep", "find", "ls", "codemode"].includes(toolName)) {
+		if (["read", "grep", "find", "ls", "codemode", EXIT_PLAN_TOOL].includes(toolName)) {
 			return;
 		}
 		if (toolName === "bash" && isReadOnlyCommand(String(event.input.command))) {

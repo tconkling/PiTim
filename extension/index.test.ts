@@ -37,6 +37,7 @@ class MockPi {
 	turnAborted = false;
 	allowInPlanMode = false;
 	toolsExpanded = false;
+	activeTools = ["read", "bash", "edit", "write"];
 	private readonly tools = new Map<string, any>();
 	private readonly handlers = new Map<string, Function>();
 	private cycleMode!: (ctx: any) => void;
@@ -71,6 +72,8 @@ class MockPi {
 			registerCommand() {},
 			registerShortcut: (_key: string, { handler }: any) => (this.cycleMode = handler),
 			on: (event: string, handler: Function) => this.handlers.set(event, handler),
+			getActiveTools: () => this.activeTools,
+			setActiveTools: (names: string[]) => (this.activeTools = names),
 			getAllTools: () => [{ name: "docs_search", annotations: { readOnlyHint: true } }, { name: "docs_update" }],
 		} as any);
 	}
@@ -83,6 +86,11 @@ class MockPi {
 	/** Runs pi's `edit` tool and returns the text the model gets back. */
 	edit(filePath: string, oldText: string, newText: string): Promise<string> {
 		return this.run("edit", { path: filePath, edits: [{ oldText, newText }] });
+	}
+
+	/** Runs the `exit_plan` tool and returns the text the model gets back. */
+	exitPlan(signal?: AbortSignal): Promise<string> {
+		return this.run("exit_plan", { plan: "1. Do it" }, signal);
 	}
 
 	/** Presses shift+tab in the editor: manual, plan, auto, manual. */
@@ -351,6 +359,80 @@ test("plan mode asks before running tools that aren't known to be read-only", as
 	assert.equal(await pi.allows("bash", { command: "npm test" }), false);
 	pi.allowInPlanMode = true;
 	assert.equal(await pi.allows("bash", { command: "npm test" }), true);
+	assert.equal(await pi.allows("write"), false);
+});
+
+/** The model can ask for approval of a plan only while there's a plan mode to leave. */
+test("exit_plan is active only in plan mode", () => {
+	pi.pressShiftTab();
+	assert.deepEqual(pi.activeTools, ["read", "bash", "edit", "write", "exit_plan"]);
+	pi.pressShiftTab();
+	assert.deepEqual(pi.activeTools, ["read", "bash", "edit", "write"]);
+});
+
+/** Approving a plan with the first answer lets edits through without review. */
+test("approving a plan with auto-accept switches to auto mode", async () => {
+	const file = createFile("a.txt", "old\n");
+	pi.pressShiftTab();
+
+	const exiting = pi.exitPlan();
+	assert.equal(await pi.nextQuestion(), "Ready to code?");
+	pi.press("1");
+
+	assert.equal(
+		await exiting,
+		"The user approved the plan. Plan mode is off. Auto mode is on: edits apply without the user's review. Carry out the plan.",
+	);
+	assert.equal(await pi.allows("write"), true);
+	await pi.write(file, "new\n");
+	assert.equal(fs.readFileSync(file, "utf8"), "new\n");
+});
+
+/** Approving a plan with the second answer keeps the review of each edit. */
+test("approving a plan with manual approval switches to manual mode", async () => {
+	const file = createFile("a.txt", "old\n");
+	pi.pressShiftTab();
+
+	const exiting = pi.exitPlan();
+	await pi.nextQuestion();
+	pi.press("2");
+
+	assert.equal(await exiting, "The user approved the plan. Plan mode is off. Manual mode is on: the user reviews each edit. Carry out the plan.");
+	const writing = pi.write(file, "new\n");
+	(await ide.nextDiff()).accept();
+	await writing;
+});
+
+/** Declining a plan stops the turn, so the user can say what to change, and files stay protected. */
+test("declining a plan stops the turn in plan mode", async () => {
+	pi.pressShiftTab();
+
+	const exiting = pi.exitPlan();
+	await pi.nextQuestion();
+	pi.press("3");
+
+	await assert.rejects(exiting, { message: "The user wants to keep planning and will tell you what to change. Plan mode is still active." });
+	assert.equal(pi.turnAborted, true);
+	assert.equal(await pi.allows("write"), false);
+});
+
+/** Leaving plan mode with shift+tab isn't approval of a plan the user hasn't been asked about. */
+test("a plan finished after leaving plan mode isn't approved", async () => {
+	await assert.rejects(pi.exitPlan(), {
+		message: "The user left plan mode before seeing the approval prompt. Ask them whether to carry out this plan.",
+	});
+});
+
+/** Aborting the turn closes the approval prompt without approving the plan. */
+test("aborting the turn while a plan waits for approval keeps plan mode", async () => {
+	pi.pressShiftTab();
+	const turn = new AbortController();
+
+	const exiting = pi.exitPlan(turn.signal);
+	await pi.nextQuestion();
+	turn.abort();
+
+	await assert.rejects(exiting, { message: "Operation aborted" });
 	assert.equal(await pi.allows("write"), false);
 });
 
