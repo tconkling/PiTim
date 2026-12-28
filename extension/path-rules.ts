@@ -106,15 +106,19 @@ export function matchesPath(pattern: string, filePaths: string[], patternDir: st
 	if (pattern.startsWith("//")) {
 		base = "/";
 		glob = pattern.slice(2);
-	} else if (pattern.startsWith("~/")) {
+	} else if (pattern === "~" || pattern.startsWith("~/")) {
 		base = os.homedir();
 		glob = pattern.slice(2);
 	} else if (pattern.startsWith("/")) {
 		glob = pattern.slice(1);
 	} else {
-		glob = pattern.replace(/^\.\//, "");
+		glob = pattern.replace(/^\.(\/|$)/, "");
 		// A name matches at any depth, and so does one directory followed by `/**`.
 		isAnchored = /\/./.test(glob.replace(/^[^/]+\/\*\*$/, ""));
+	}
+	if (glob === "") {
+		// The pattern is only the start of a path, such as `~/`, and stands for everything in that directory.
+		glob = "**";
 	}
 	const segments = glob.replace(/\/$/, "").split("/").filter((segment, i, all) => segment !== "**" || all[i - 1] !== "**");
 	// Moves the plain directories at the start to the base, because one of them can be a symlink.

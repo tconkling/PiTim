@@ -44,6 +44,17 @@ test("deny and ask patterns match at the depth that Claude Code documents", () =
 	assertMatches("**", ["a", "a/b", "."], ["~/a"]);
 });
 
+/** A pattern that is only the start of a path stands for that directory and everything in it. */
+test("a pattern without a name covers the whole directory", () => {
+	for (const pattern of ["/", "./", "."]) {
+		assertMatches(pattern, [".", "a", "a/b"], ["~/a"]);
+	}
+	for (const pattern of ["~/", "~"]) {
+		assertMatches(pattern, ["~", "~/a", "a/b"], ["/etc/hosts"]);
+	}
+	assertMatches("//", ["/", "/etc/hosts", "a"], []);
+});
+
 /** Only gitignore's own wildcards are special. Letter case is ignored, because macOS and Windows ignore it. */
 test("patterns use gitignore's wildcards", () => {
 	assertMatches("a?[bc][!d].t+t", ["a/axbe.t+t", "AXBE.T+T"], ["axde.t+t", "axbd.t+t", "axbe.ttt"]);
