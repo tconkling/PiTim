@@ -20,6 +20,7 @@ import com.intellij.openapi.fileEditor.TextEditor
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiManager
@@ -83,8 +84,21 @@ object Tools {
     private fun <T> onPool(block: () -> T): CompletableFuture<T> =
         CompletableFuture.supplyAsync({ block() }, { ApplicationManager.getApplication().executeOnPooledThread(it) })
 
+    /**
+     * Returns the file or directory at `path` with its current contents on disk, or null if there is none. Blocks, so
+     * call it off the EDT.
+     */
+    fun refreshAndFindFile(path: String): VirtualFile? {
+        val file = LocalFileSystem.getInstance().refreshAndFindFileByPath(FileUtil.toSystemIndependentName(path))
+        if (file != null) {
+            // Finding a file the IDE has already loaded doesn't reload its contents.
+            VfsUtil.markDirtyAndRefresh(false, false, false, file)
+        }
+        return file
+    }
+
     private fun findFile(path: String): VirtualFile? =
-        LocalFileSystem.getInstance().refreshAndFindFileByPath(FileUtil.toSystemIndependentName(toPath(path)))?.takeIf { it.isValid && !it.isDirectory }
+        refreshAndFindFile(toPath(path))?.takeIf { it.isValid && !it.isDirectory }
 
     /**
      * Closes a diff by the tab name given to `openDiff`, or an editor tab by its file's absolute path.

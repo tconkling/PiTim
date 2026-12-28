@@ -21,10 +21,7 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.util.text.StringUtil
-import com.intellij.openapi.vfs.LocalFileSystem
-import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.WindowManager
 import com.intellij.util.concurrency.AppExecutorUtil
@@ -131,11 +128,7 @@ class DiffReviews(private val project: Project) : Disposable {
         ApplicationManager.getApplication().executeOnPooledThread {
             try {
                 // Refresh off the EDT, so a file pi just created or changed is current.
-                val file = LocalFileSystem.getInstance().refreshAndFindFileByPath(FileUtil.toSystemIndependentName(oldPath))
-                if (file != null) {
-                    // Finding a file the IDE has already loaded doesn't reload its contents.
-                    VfsUtil.markDirtyAndRefresh(false, false, false, file)
-                }
+                val file = Tools.refreshAndFindFile(oldPath)
                 ApplicationManager.getApplication().invokeLater({
                     try {
                         show(review, file, newPath, contents)

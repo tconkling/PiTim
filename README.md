@@ -56,7 +56,7 @@ The IDE plugin runs an MCP server over WebSocket, the protocol of the Claude Cod
   The plugin never writes the file. `new_file_contents` must use LF line breaks and carry no BOM: an IntelliJ document refuses `\r` ("Wrong line separators"). The extension restores the file's BOM and each line's own line break when it writes.
 - **`close_tab`** `{ tab_name }` closes a diff, or an open file given its path.
 - **`resolve_diff`** `{ tab_name, verdict }` accepts or rejects a diff as its buttons do. Only pi's server has it.
-- **`openFile`, `open_files`, `get_all_opened_file_paths`, `reformat_file`, `getDiagnostics`** work as in the Claude Code plugin, except that opening a file never takes focus, even with `makeFrontmost`.
+- **`openFile`, `open_files`, `get_all_opened_file_paths`, `reformat_file`, `getDiagnostics`** work as in the Claude Code plugin, with these differences. Opening a file never takes focus, even with `makeFrontmost`. `reformat_file` saves the file, and answers with an error if the file is read-only. `getDiagnostics` says at once when a file isn't visible in an editor, because the IDE doesn't analyze it.
 - **Notifications to Claude Code**: `selection_changed` when the selection or the selected editor changes, and `at_mentioned` from the Send to Claude Code action (Ctrl+Alt+K; Cmd+Option+K on macOS).
 
 ## Focus

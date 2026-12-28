@@ -211,6 +211,18 @@ class IdeServerTest {
         assertEquals("<a>\n    <b/>\n</a>\n", Files.readString(file))
     }
 
+    /** `reformat_file` formats what is on disk, so saving keeps an edit made after the IDE loaded the file. */
+    @Test
+    fun `reformat_file keeps contents written to disk outside the IDE`() {
+        val file = createFile("rewritten.xml", "<a><b/></a>\n")
+        pi.call("openFile", "filePath" to file.toString()).await()
+        Files.writeString(file, "<a><written-outside/></a>\n")
+
+        assertEquals(listOf("OK"), pi.call("reformat_file", "file_path" to file.toString()).await())
+
+        assertEquals("<a>\n    <written-outside/>\n</a>\n", Files.readString(file))
+    }
+
     /** The IDE doesn't reformat a read-only file, and `reformat_file` tells the agent why. */
     @Test
     fun `reformat_file answers with an error for a read-only file`() {
