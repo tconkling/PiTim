@@ -75,6 +75,15 @@ test("allow rules match with and without wrappers", () => {
 	assertAllows("timeout 30 npm test *", ["timeout 30 npm test a"], ["timeout 60 npm test a"]);
 });
 
+/** `xargs` adds arguments that the line doesn't show, so a rule for the command it runs has to allow any arguments. */
+test("only allow rules that end in a wildcard cover a command behind xargs", () => {
+	assertAllows("rm", ["rm"], ["ls | xargs rm", "ls | xargs timeout 5 rm"]);
+	assertAllows("git push * main", ["git push a main"], ["ls | xargs git push a main"]);
+	assertAllows("rm *", ["ls | xargs rm", "ls | xargs timeout 5 rm -f"], []);
+	assertAllows("rm:*", ["ls | xargs rm"], []);
+	assertAllows("xargs rm", ["ls | xargs rm"], ["ls | xargs rm -f"]);
+});
+
 /** A wildcard shows nothing about what these arguments run or delete. An exact rule does. */
 test("a wildcard doesn't allow arguments that run commands or delete files", () => {
 	assertAllows("find *", ["find . -newer a"], ["find . -delete", "find . -exec rm a", "find . $X", "xargs find .", "nice find . -delete"]);
@@ -159,6 +168,14 @@ test("only the commands that need approval get a rule", () => {
 /** For these lines no rule would allow just what the user sees. */
 test("some lines have no rules to save", () => {
 	for (const line of ["rm *.o", "npm test > a.txt", "npm test $(a)", "a 'b\nc'", "a; b; c; d; e; f", "ls"]) {
+		assert.equal(getPatternsToSave([], line), undefined, line);
+	}
+});
+
+/** An exact rule for `xargs` doesn't show which arguments it adds, so saving one would allow more than the user sees. */
+test("a command behind xargs has a rule to save only if the rule ends in a wildcard", () => {
+	assert.deepEqual(getPatternsToSave([], "ls | xargs npm test"), ["npm test *"]);
+	for (const line of ["ls | xargs rm", "ls | xargs -n1 rm", "ls | timeout 5 xargs rm", "make && ls | xargs rm"]) {
 		assert.equal(getPatternsToSave([], line), undefined, line);
 	}
 });

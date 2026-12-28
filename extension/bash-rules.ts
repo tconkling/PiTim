@@ -111,12 +111,14 @@ function hasDangerousArguments(words: string[], hasUnknownArguments: boolean): b
 /** Returns whether an allow rule covers a command, with or without its wrappers. */
 function isCommandAllowed(patterns: readonly string[], { text, words, wordOffsets, hasExpansions }: ShellCommand): boolean {
 	let start = 0;
-	let hasUnknownArguments = hasExpansions;
+	// `xargs` adds arguments from its input, so only a rule for any arguments covers the command after it.
+	let isBehindXargs = false;
 	while (true) {
 		const candidate = text.slice(wordOffsets[start]);
 		const candidateWords = words.slice(start);
-		const isDangerous = hasDangerousArguments(candidateWords, hasUnknownArguments);
-		if (patterns.some((pattern) => pattern === candidate || (!isDangerous && matchesPattern(pattern, candidate)))) {
+		const isDangerous = hasDangerousArguments(candidateWords, hasExpansions || isBehindXargs);
+		const usablePatterns = isBehindXargs ? patterns.filter((pattern) => pattern.endsWith("*")) : patterns;
+		if (usablePatterns.some((pattern) => pattern === candidate || (!isDangerous && matchesPattern(pattern, candidate)))) {
 			return true;
 		}
 		const wrapperCount = countWrapperWords(candidateWords);
@@ -125,8 +127,7 @@ function isCommandAllowed(patterns: readonly string[], { text, words, wordOffset
 		if (wrapperCount === 0 || /[$*?[]/.test(wrapper)) {
 			return false;
 		}
-		// `xargs` adds arguments from its input.
-		hasUnknownArguments ||= candidateWords[0] === "xargs";
+		isBehindXargs ||= candidateWords[0] === "xargs";
 		start += wrapperCount;
 	}
 }
@@ -160,6 +161,10 @@ export function getPatternsToSave(patterns: readonly string[], line: string): st
 	const commands = splitCommandLine(line)?.filter((command) => !isReadOnly(command) && !isCommandAllowed(patterns, command));
 	// An asterisk in a command would become a wildcard in the rule. Other control characters would hide part of the rule.
 	if (commands === undefined || commands.some(({ text }) => /[*\p{Cc}]/u.test(text))) {
+		return undefined;
+	}
+	// An exact rule for `xargs` doesn't show the arguments it adds from its input.
+	if (commands.some((command) => command.words.includes("xargs") && !getPatternToSave(command).endsWith("*"))) {
 		return undefined;
 	}
 	const saved = [...new Set(commands.map(getPatternToSave))];
