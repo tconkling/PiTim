@@ -254,7 +254,7 @@ export default function (pi: ExtensionAPI) {
 				enabled = arg === "on";
 			}
 			const ide = findIde(ctx.cwd);
-			const where = ide ? `${ide.ideName} on port ${ide.port} (${ide.flavor.name} plugin)` : "no IDE found for this directory";
+			const where = ide ? `${ide.ideName} on port ${ide.port}` : "no IDE found for this directory";
 			ctx.ui.notify(`IDE diff review ${enabled ? "on" : "off"}: ${where}`, "info");
 		},
 	});

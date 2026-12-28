@@ -5,11 +5,10 @@ import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { MockIde } from "./mock-ide.ts";
 
-// The extension resolves its lock directories from the home directory when it's imported.
+// The extension resolves its lock directory from the home directory when it's imported.
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-diff-test-"));
 process.env.HOME = home;
 delete process.env.PI_IDE_PORT;
-delete process.env.CLAUDE_CODE_SSE_PORT;
 const { default: extension } = await import("./index.ts");
 
 const LOCK_DIR = path.join(home, ".pi", "ide");

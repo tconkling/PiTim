@@ -4,21 +4,9 @@ import path from "node:path";
 import WebSocket from "ws";
 
 /**
- * One kind of IDE plugin that pi can talk to: where its lock files live, which env var names the port of the window
- * that owns the current terminal, and which header carries the auth token.
- */
-interface IdeFlavor {
-	name: string;
-	lockDir: string;
-	portEnvVar: string;
-	authHeader: string;
-}
-
-/**
  * A running IDE window found through its lock file.
  */
 export interface IdeEndpoint {
-	flavor: IdeFlavor;
 	port: number;
 	authToken: string;
 	ideName: string;
@@ -33,21 +21,7 @@ export type ReviewVerdict =
 	| { kind: "rejected" }
 	| { kind: "closed"; detail: string };
 
-// The pi plugin goes first so it wins once installed; the Claude Code plugin speaks the same tool protocol.
-const FLAVORS: IdeFlavor[] = [
-	{
-		name: "pi",
-		lockDir: path.join(os.homedir(), ".pi", "ide"),
-		portEnvVar: "PI_IDE_PORT",
-		authHeader: "X-Pi-Ide-Authorization",
-	},
-	{
-		name: "claude",
-		lockDir: path.join(os.homedir(), ".claude", "ide"),
-		portEnvVar: "CLAUDE_CODE_SSE_PORT",
-		authHeader: "X-Claude-Code-Ide-Authorization",
-	},
-];
+const LOCK_DIR = path.join(os.homedir(), ".pi", "ide");
 
 const CONNECT_TIMEOUT_MS = 3000;
 
@@ -63,9 +37,9 @@ function isPidAlive(pid: unknown): boolean {
 	}
 }
 
-function readLock(flavor: IdeFlavor, port: number): IdeEndpoint | undefined {
+function readLock(port: number): IdeEndpoint | undefined {
 	try {
-		const raw = JSON.parse(fs.readFileSync(path.join(flavor.lockDir, `${port}.lock`), "utf8"));
+		const raw = JSON.parse(fs.readFileSync(path.join(LOCK_DIR, `${port}.lock`), "utf8"));
 		if (raw.transport !== undefined && raw.transport !== "ws") {
 			return undefined;
 		}
@@ -73,7 +47,6 @@ function readLock(flavor: IdeFlavor, port: number): IdeEndpoint | undefined {
 			return undefined;
 		}
 		return {
-			flavor,
 			port,
 			authToken: raw.authToken,
 			ideName: raw.ideName ?? "IDE",
@@ -94,37 +67,33 @@ function contains(folder: string, file: string): boolean {
  * window whose workspace folder holds the file most specifically.
  */
 export function findIde(filePath: string): IdeEndpoint | undefined {
-	for (const flavor of FLAVORS) {
-		const envPort = Number(process.env[flavor.portEnvVar]);
-		if (envPort > 0) {
-			const endpoint = readLock(flavor, envPort);
-			if (endpoint && endpoint.workspaceFolders.some((f) => contains(f, filePath))) {
-				return endpoint;
-			}
+	const envPort = Number(process.env.PI_IDE_PORT);
+	if (envPort > 0) {
+		const endpoint = readLock(envPort);
+		if (endpoint && endpoint.workspaceFolders.some((f) => contains(f, filePath))) {
+			return endpoint;
 		}
 	}
 	let best: { endpoint: IdeEndpoint; depth: number } | undefined;
-	for (const flavor of FLAVORS) {
-		let names: string[];
-		try {
-			names = fs.readdirSync(flavor.lockDir);
-		} catch {
+	let names: string[];
+	try {
+		names = fs.readdirSync(LOCK_DIR);
+	} catch {
+		return undefined; // the plugin has never run
+	}
+	for (const name of names) {
+		const port = Number(name.replace(/\.lock$/, ""));
+		if (!name.endsWith(".lock") || !(port > 0)) {
 			continue;
 		}
-		for (const name of names) {
-			const port = Number(name.replace(/\.lock$/, ""));
-			if (!name.endsWith(".lock") || !(port > 0)) {
-				continue;
-			}
-			const endpoint = readLock(flavor, port);
-			if (!endpoint) {
-				continue;
-			}
-			for (const folder of endpoint.workspaceFolders) {
-				const depth = path.resolve(folder).length;
-				if (contains(folder, filePath) && (!best || depth > best.depth)) {
-					best = { endpoint, depth };
-				}
+		const endpoint = readLock(port);
+		if (!endpoint) {
+			continue;
+		}
+		for (const folder of endpoint.workspaceFolders) {
+			const depth = path.resolve(folder).length;
+			if (contains(folder, filePath) && (!best || depth > best.depth)) {
+				best = { endpoint, depth };
 			}
 		}
 	}
@@ -149,7 +118,7 @@ class IdeConnection {
 
 	static async open(endpoint: IdeEndpoint): Promise<IdeConnection> {
 		const ws = new WebSocket(`ws://127.0.0.1:${endpoint.port}/`, "mcp", {
-			headers: { [endpoint.flavor.authHeader]: endpoint.authToken },
+			headers: { "X-Pi-Ide-Authorization": endpoint.authToken },
 			handshakeTimeout: CONNECT_TIMEOUT_MS,
 		});
 		await new Promise<void>((resolve, reject) => {
@@ -227,8 +196,7 @@ class IdeConnection {
 export interface IdeReview {
 	verdict: Promise<ReviewVerdict>;
 	/**
-	 * Answers the diff from pi. With the pi plugin an accepted diff still returns what the IDE holds, including edits
-	 * made there; with the Claude Code plugin the tab is closed and an accept returns `proposed`.
+	 * Answers the diff from pi. An accepted diff returns what the IDE holds, including edits made there.
 	 */
 	answer(accept: boolean): Promise<void>;
 }
@@ -253,13 +221,6 @@ function verdictFrom(result: any, proposed: string): ReviewVerdict {
  */
 export async function openReview(endpoint: IdeEndpoint, filePath: string, proposed: string, tabName: string, signal: AbortSignal | undefined): Promise<IdeReview> {
 	const conn = await IdeConnection.open(endpoint);
-	let canResolve = false;
-	try {
-		const tools = await conn.request("tools/list", {});
-		canResolve = (tools?.tools ?? []).some((t: any) => t?.name === "resolve_diff");
-	} catch {
-		// An IDE without tools/list still has openDiff and close_tab.
-	}
 	const closeTab = () => conn.request("tools/call", { name: "close_tab", arguments: { tab_name: tabName } }).catch(() => {});
 	const onAbort = () => {
 		closeTab().finally(() => conn.close());
@@ -296,19 +257,18 @@ export async function openReview(endpoint: IdeEndpoint, filePath: string, propos
 	return {
 		verdict,
 		async answer(accept: boolean) {
-			if (canResolve) {
-				try {
-					const result = await conn.request("tools/call", { name: "resolve_diff", arguments: { tab_name: tabName, verdict: accept ? "accept" : "reject" } });
-					if (result?.content?.[0]?.text === "RESOLVED") {
-						return; // openDiff answers with the verdict
-					}
-				} catch {
-					// The connection closes once openDiff has answered, possibly before resolve_diff's reply arrives.
+			try {
+				const result = await conn.request("tools/call", { name: "resolve_diff", arguments: { tab_name: tabName, verdict: accept ? "accept" : "reject" } });
+				if (result?.content?.[0]?.text === "RESOLVED") {
+					return; // openDiff answers with the verdict
 				}
+			} catch {
+				// The connection closes once openDiff has answered, possibly before resolve_diff's reply arrives.
 			}
 			if (settled) {
 				return;
 			}
+			// The user answered before the IDE finished opening the tab, so there are no edits to return.
 			answered!(accept ? { kind: "accepted", contents: proposed } : { kind: "rejected" });
 			await closeTab();
 		},

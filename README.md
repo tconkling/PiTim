@@ -89,5 +89,4 @@ The plugin needs no libraries beyond the platform. Its WebSocket server is a sma
 - `./gradlew test` in `jetbrains-plugin/` tests the plugin in a headless IDE. Focus, window order and the badge need a real desktop, so check those by hand.
 - `./gradlew runLocalIde -PlocalIde=/Applications/Rider.app -PopenProject=<dir>` in `jetbrains-plugin/` runs the plugin in a sandboxed copy of an installed IDE.
 - `probe.mjs` connects to the first server in `~/.claude/ide`: `node probe.mjs list` lists the IDE's tools; `node probe.mjs diff <file> <contents>` opens one diff and prints the answer.
-- `harness.ts`: `node harness.ts` drives the overridden tools against the live IDE through three manual cases (CRLF+BOM edit, new file, closed tab).
-- `node_modules/@earendil-works/pi-coding-agent` and `node_modules/@earendil-works/pi-tui` must link to a pi install for the tests and the harness.
+- `node_modules/@earendil-works/pi-coding-agent` and `node_modules/@earendil-works/pi-tui` must link to a pi install for the tests.

@@ -67,8 +67,6 @@ export class MockIde {
 
 		if (method === "initialize") {
 			sendResult({});
-		} else if (method === "tools/list") {
-			sendResult({ tools: [{ name: "openDiff" }, { name: "close_tab" }, { name: "resolve_diff" }] });
 		} else if (method === "tools/call") {
 			const tabName: string = params.arguments.tab_name;
 			switch (params.name) {
