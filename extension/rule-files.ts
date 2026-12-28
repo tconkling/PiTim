@@ -70,6 +70,8 @@ export class RuleFiles {
 	/** Where Claude Code stores which projects the user trusts. */
 	readonly trustFile = path.join(os.homedir(), ".claude.json");
 	private readonly files: SettingsFile[];
+	private readonly localFile: SettingsFile;
+	private readonly isInRepository: boolean;
 	// The directory that Claude Code stores the user's trust for.
 	private readonly trustedDir: string;
 	private loaded: { stamp: string; result: LoadedRules } | undefined;
@@ -80,15 +82,17 @@ export class RuleFiles {
 		// These are the cases in which Claude Code keeps the local file next to the project's file.
 		const isLocalInCwd = root === undefined || root === os.homedir() || process.platform === "win32";
 		const localDir = isLocalInCwd ? cwd : root;
+		this.isInRepository = root !== undefined;
 		this.trustedDir = root ?? cwd;
+		this.localFile = {
+			path: path.join(localDir, ".claude", "settings.local.json"),
+			patternDir: cwd,
+			isFromRepository: () => this.isInRepository && this.isSupplied(localDir),
+		};
 		this.files = [
 			{ path: path.join(claudeDir, "settings.json"), patternDir: claudeDir, isFromRepository: () => false },
 			{ path: path.join(cwd, ".claude", "settings.json"), patternDir: cwd, isFromRepository: () => true },
-			{
-				path: path.join(localDir, ".claude", "settings.local.json"),
-				patternDir: cwd,
-				isFromRepository: () => root !== undefined && this.isSupplied(localDir),
-			},
+			this.localFile,
 		];
 		// In the home directory, the project's file is the user's own.
 		this.files = this.files.filter((file, i) => this.files.findIndex((other) => other.path === file.path) === i);
@@ -102,6 +106,23 @@ export class RuleFiles {
 			this.loaded = { stamp, result: this.read() };
 		}
 		return this.loaded.result;
+	}
+
+	/** Returns whether allow rules can be saved for this project and would then apply. */
+	canSaveRules(): boolean {
+		return this.isInRepository && (!this.localFile.isFromRepository() || this.isTrusted());
+	}
+
+	/** Adds allow rules to the project's local settings file. Throws if the file isn't valid. */
+	saveAllowRules(texts: string[]): void {
+		const { path: filePath } = this.localFile;
+		const { allow } = readLists(filePath);
+		const source = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "{}\n";
+		const settings = JSON.parse(source);
+		settings.permissions = { ...settings.permissions, allow: [...allow, ...texts] };
+		const indent = /^[ \t]+/m.exec(source)?.[0] ?? "  ";
+		fs.mkdirSync(path.dirname(filePath), { recursive: true });
+		fs.writeFileSync(filePath, JSON.stringify(settings, null, indent) + (source.endsWith("\n") ? "\n" : ""));
 	}
 
 	private read(): LoadedRules {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -42,6 +43,49 @@ test("manual mode asks about calls that aren't read-only or allowed", async () =
 	pi.press("2");
 	assert.equal(await rejected, false);
 	assert.equal(pi.turnAborted, true);
+});
+
+/** The answer names each rule in full, because it applies from then on, in Claude Code too. */
+test("the second answer saves rules, so that the same command runs without a question", async () => {
+	execFileSync("git", ["-C", home, "init", "--quiet"]);
+	pi = new MockPi([modes]);
+
+	const running = pi.allows("bash", { command: "npm test && make all" });
+	await pi.nextQuestion();
+	assert.deepEqual(pi.renderPrompt(50).slice(3), [
+		"> 1. Yes",
+		"  2. Yes, and don't ask again for Bash(npm test *)",
+		"and Bash(make all)",
+		"  3. No, and tell pi what to do differently (esc)",
+		"",
+		"1-3 or ↑↓ enter to answer",
+	]);
+	pi.press("2");
+	assert.equal(await running, true);
+
+	const saved = JSON.parse(fs.readFileSync(path.join(home, ".claude", "settings.local.json"), "utf8"));
+	assert.deepEqual(saved, { permissions: { allow: ["Bash(npm test *)", "Bash(make all)"] } });
+	assert.equal(await pi.allows("bash", { command: "make all; npm test -- a" }), true);
+});
+
+/** An allow rule wouldn't stop these questions, so saving one isn't offered. */
+test("questions that come from a rule or from plan mode don't offer to save a rule", async () => {
+	execFileSync("git", ["-C", home, "init", "--quiet"]);
+	writeRules({ ask: ["Bash(npm test)"] });
+	pi = new MockPi([modes]);
+	const getAnswerCount = async (command: string) => {
+		const running = pi.allows("bash", { command });
+		await pi.nextQuestion();
+		const count = pi.renderPrompt(200).filter((line) => /^[> ] \d\. /.test(line)).length;
+		pi.press("1");
+		await running;
+		return count;
+	};
+
+	assert.equal(await getAnswerCount("npm install"), 3);
+	assert.equal(await getAnswerCount("npm test"), 2);
+	pi.pressShiftTab();
+	assert.equal(await getAnswerCount("npm install"), 2);
 });
 
 /** Without edit review nothing else would ask about an edit. */

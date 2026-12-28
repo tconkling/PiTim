@@ -106,9 +106,9 @@ Rules match the text of a command. They prevent mistakes, but they aren't a secu
 
 The prompt for a command has a "Yes, and don't ask again for" answer that shows the exact rules it saves. It saves one rule for each part of the command that needed approval, in the repository's `.claude/settings.local.json`, and leaves the rest of the file unchanged.
 
-- For programs with subcommands, such as `npm`, `git` or `gh`, the rule covers the subcommand: `Bash(npm test *)`.
+- For programs with subcommands, such as `npm`, `git` or `gh`, the rule covers the subcommand: `Bash(npm test *)`. Some subcommands need the word after them too, as in `Bash(npm run build *)` and `Bash(gh pr view *)`.
 - For any other program, the rule is the exact command.
-- The answer isn't offered for commands that can't be split safely, or outside a git repository.
+- The answer isn't offered for commands that can't be split safely, or outside a git repository. It isn't offered for commands that contain `*` either, because the rule would treat it as a wildcard.
 
 ### Edit review in oh-my-pi
 
@@ -152,7 +152,7 @@ Nothing calls this code until stage 3.
 
 - [x] Replace the plan mode checks in the `tool_call` handler with the decision function, and apply deny and ask rules in every mode.
 - [x] Make manual mode ask about calls that aren't read-only or allowed, with "Yes" and "No, and tell pi what to do differently". Add the "Is edit review running?" event, and ask about edits when edit review is off.
-- [ ] Add "Yes, and don't ask again for", which saves rules.
+- [x] Add "Yes, and don't ask again for", which saves rules.
 - [ ] Update the README: rules, where they come from, what isn't supported, and that they aren't a security boundary.
 
 ### Stage 4: rename

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EVERY_COMMAND, isLineAllowed, matchesAnyCommand } from "./bash-rules.ts";
+import { EVERY_COMMAND, getPatternsToSave, isLineAllowed, matchesAnyCommand } from "./bash-rules.ts";
 
 /** Asserts which lines an allow rule covers and which it doesn't. */
 function assertAllows(pattern: string, allowed: string[], notAllowed: string[]): void {
@@ -102,6 +102,40 @@ test("deny and ask rules match any command in any form", () => {
 	);
 	assertMatches("rm -rf *", ["rm  -rf a"], ["rm a"]);
 	assertMatches("a && b", ["a && b"], ["a; b"]);
+});
+
+/** A saved rule should cover the next similar command, but not a different kind of command. */
+test("the rules to save cover a subcommand, or else the exact command", () => {
+	const expected: Record<string, string[]> = {
+		"npm test -- a": ["npm test *"],
+		"npm test": ["npm test *"],
+		"npm run build --watch": ["npm run build *"],
+		"gh pr view 12": ["gh pr view *"],
+		"timeout 30 npm test 2>&1 | tail -5": ["npm test *"],
+		"make all": ["make all"],
+		"rm -rf build": ["rm -rf build"],
+		"FOO=1 npm test": ["FOO=1 npm test"],
+		// These run or change something that the subcommand doesn't show.
+		"git -c a=b log": ["git -c a=b log"],
+		"npm exec a": ["npm exec a"],
+		"gh pr": ["gh pr"],
+		"watch ls": ["watch ls"],
+	};
+	for (const [line, patterns] of Object.entries(expected)) {
+		assert.deepEqual(getPatternsToSave([], line), patterns, line);
+	}
+});
+
+/** Parts that already run without a question need no rule, and neither does a repeated one. */
+test("only the commands that need approval get a rule", () => {
+	assert.deepEqual(getPatternsToSave(["npm test *"], "cd a && npm test && npm install && make && npm install b"), ["npm install *", "make"]);
+});
+
+/** For these lines no rule would allow just what the user sees. */
+test("some lines have no rules to save", () => {
+	for (const line of ["rm *.o", "npm test > a.txt", "npm test $(a)", "a 'b\nc'", "a; b; c; d; e; f", "ls"]) {
+		assert.equal(getPatternsToSave([], line), undefined, line);
+	}
 });
 
 /** The caller has to ask about such a line, because it could contain the command a rule is about. */

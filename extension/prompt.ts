@@ -55,9 +55,11 @@ export function askInPi<T>(ctx: ExtensionContext, question: Question<T>, dismiss
 						theme.fg("accent", theme.bold(title)),
 						...(detail === undefined ? [] : wrapTextWithAnsi(detail, width)),
 						"",
-						...answers.map(({ label }, i) =>
-							i === selected ? theme.fg("accent", `> ${i + 1}. ${label}`) : `  ${i + 1}. ${label}`,
-						),
+						...answers.flatMap(({ label }, i) => {
+							const isSelected = i === selected;
+							const answerLines = wrapTextWithAnsi(`${isSelected ? ">" : " "} ${i + 1}. ${label}`, width);
+							return isSelected ? answerLines.map((line) => theme.fg("accent", line)) : answerLines;
+						}),
 						...textFieldLines,
 						"",
 						theme.fg("dim", textField !== undefined && isTextFieldSelected() ? textField.hint : hint),

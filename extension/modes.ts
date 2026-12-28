@@ -18,7 +18,16 @@ import {
 	SET_REVIEW_EVENT,
 	type SetReviewEvent,
 } from "./events.ts";
-import { type AskCause, decide, type Decision, EXIT_PLAN_TOOL, isEdit, type Mode, type ToolCall } from "./permissions.ts";
+import {
+	type AskCause,
+	decide,
+	type Decision,
+	EXIT_PLAN_TOOL,
+	getRulesToSave,
+	isEdit,
+	type Mode,
+	type ToolCall,
+} from "./permissions.ts";
 import { askInPi, CYCLE_KEY, type Question } from "./prompt.ts";
 import { RuleFiles } from "./rule-files.ts";
 
@@ -86,17 +95,22 @@ function getCallTitle(cause: AskCause, mode: Mode): string {
 	return mode === "plan" ? "Plan mode: allow this call? It may not be read-only." : "Allow this call?";
 }
 
-/** Returns the question whether a call may run. `call` is shown in full. */
-function getCallQuestion(title: string, call: string): Question<"yes" | "no"> {
+/**
+ * Returns the question whether a call may run. `call` is shown in full. "always" saves `rulesToSave`, and isn't offered
+ * without them.
+ */
+function getCallQuestion(title: string, call: string, rulesToSave: string[] | undefined): Question<"yes" | "always" | "no"> {
+	const always = { answer: "always", label: `Yes, and don't ask again for ${rulesToSave?.join(" and ")}` } as const;
 	return {
 		title,
 		// Terminal control characters could hide part of the call.
 		detail: call.split("\n").map(replaceControlCharacters).join("\n"),
 		answers: [
 			{ answer: "yes", label: "Yes" },
+			...(rulesToSave === undefined ? [] : [always]),
 			{ answer: "no", label: "No, and tell pi what to do differently (esc)" },
 		],
-		hint: "1-2 or ↑↓ enter to answer",
+		hint: `1-${rulesToSave === undefined ? 2 : 3} or ↑↓ enter to answer`,
 		cancelAnswer: "no",
 	};
 }
@@ -122,6 +136,15 @@ export default function (pi: ExtensionAPI) {
 			if (warnings !== "") {
 				ctx.ui.notify(warnings, "warning");
 			}
+		}
+	}
+
+	/** Saves allow rules. If that fails, tells the user, because the next such call asks again. */
+	function saveRules(rules: string[], ctx: ExtensionContext): void {
+		try {
+			ruleFiles.saveAllowRules(rules);
+		} catch (e) {
+			ctx.ui.notify(`${rules.join(" and ")} couldn't be saved: ${(e as Error).message}`, "error");
 		}
 	}
 
@@ -217,7 +240,8 @@ export default function (pi: ExtensionAPI) {
 		const { toolName } = event;
 		const input = event.input as Record<string, unknown>;
 		const hasReadOnlyHint = pi.getAllTools().find((tool) => tool.name === toolName)?.annotations?.readOnlyHint === true;
-		const decision = decideCall({ toolName, input, hasReadOnlyHint });
+		const toolCall: ToolCall = { toolName, input, hasReadOnlyHint };
+		const decision = decideCall(toolCall);
 		if (decision.kind === "allow") {
 			return;
 		}
@@ -234,11 +258,18 @@ export default function (pi: ExtensionAPI) {
 			return;
 		}
 		const call = toolName === "bash" ? String(input.command) : `${toolName} ${JSON.stringify(input)}`;
+		// Allow rules count only for questions that manual mode itself asks.
+		const canSave = mode === "manual" && decision.cause === "mode" && ruleFiles.canSaveRules();
+		const rulesToSave = canSave ? getRulesToSave(toolCall, ruleFiles.load().rules) : undefined;
+		const question = getCallQuestion(getCallTitle(decision.cause, mode), call, rulesToSave);
 		const dismiss = ctx.signal ?? new AbortController().signal;
 		// Rejecting one call aborts the turn while the calls proposed with it still come through here.
-		const answer = dismiss.aborted ? undefined : await askInPi(ctx, getCallQuestion(getCallTitle(decision.cause, mode), call), dismiss);
+		const answer = dismiss.aborted ? undefined : await askInPi(ctx, question, dismiss);
 		if (answer === undefined) {
 			return { block: true, reason: "Operation aborted" };
+		}
+		if (answer === "always" && rulesToSave !== undefined) {
+			saveRules(rulesToSave, ctx);
 		}
 		if (answer === "no") {
 			ctx.abort();

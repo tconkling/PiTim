@@ -12,6 +12,30 @@ const EXEC_WRAPPERS = new Set(["flock", "ionice", "setsid", "watch"]);
 /** Options of `find` that run commands, delete or write files, or read the paths to search from a file. */
 const FIND_ACTION = /^-(exec|ok|delete|rm|fprint|fls|files0-from)/;
 
+/**
+ * Programs whose first argument is a subcommand, with the subcommands that have one of their own. "*" stands for all of
+ * them.
+ */
+const SUBCOMMANDS: Record<string, string[]> = {
+	brew: ["services"],
+	cargo: [],
+	docker: ["compose", "container", "image", "network", "volume"],
+	dotnet: ["tool"],
+	gh: ["*"],
+	git: ["remote", "stash", "submodule", "worktree"],
+	go: ["mod"],
+	npm: ["run", "run-script"],
+	pnpm: ["run"],
+	task: [],
+	yarn: ["run"],
+};
+
+/** Subcommands that run any program, so a wildcard after them would allow everything. */
+const EXEC_SUBCOMMANDS = new Set(["dlx", "exec", "x"]);
+
+/** The most rules that one answer saves. More are hard to check at a glance. */
+const MAX_SAVED_RULES = 5;
+
 const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/;
 
 /** Returns whether a pattern matches a command. `*` matches any text. */
@@ -91,6 +115,41 @@ function isCommandAllowed(patterns: readonly string[], { text, words, wordOffset
 		hasUnknownArguments ||= candidateWords[0] === "xargs";
 		start += wrapperCount;
 	}
+}
+
+/** Returns the pattern to save for a command: its subcommand with any arguments, or else exactly this command. */
+function getPatternToSave({ text, words, wordOffsets }: ShellCommand): string {
+	let start = 0;
+	for (let count = countWrapperWords(words); count > 0; count = countWrapperWords(words.slice(start))) {
+		start += count;
+	}
+	const [program, subcommand, nested] = words.slice(start);
+	const isName = (word: string | undefined) => word !== undefined && /^[a-z][\w:.-]*$/i.test(word);
+	const withNested = Object.hasOwn(SUBCOMMANDS, program) ? SUBCOMMANDS[program] : undefined;
+	if (withNested === undefined || !isName(subcommand) || EXEC_SUBCOMMANDS.has(subcommand)) {
+		return text.slice(wordOffsets[start]);
+	}
+	const needsNested = withNested.includes(subcommand) || withNested.includes("*");
+	if (needsNested && !isName(nested)) {
+		return text.slice(wordOffsets[start]);
+	}
+	const end = wordOffsets[start + (needsNested ? 3 : 2)];
+	return `${text.slice(wordOffsets[start], end).trimEnd()} *`;
+}
+
+/**
+ * Returns the patterns that, added to the allow rules, would cover a command line. Returns undefined if no set of rules
+ * covers it without also covering something unexpected.
+ */
+export function getPatternsToSave(patterns: readonly string[], line: string): string[] | undefined {
+	const commands = splitCommandLine(line)?.filter((command) => !isReadOnly(command) && !isCommandAllowed(patterns, command));
+	// An asterisk in a command would become a wildcard in the rule. Other control characters would hide part of the rule.
+	if (commands === undefined || commands.some(({ text }) => /[*\p{Cc}]/u.test(text))) {
+		return undefined;
+	}
+	const saved = [...new Set(commands.map(getPatternToSave))];
+	const isCovered = saved.length > 0 && saved.length <= MAX_SAVED_RULES && isLineAllowed([...patterns, ...saved], line);
+	return isCovered ? saved : undefined;
 }
 
 /** Returns the forms of a command that deny and ask rules match: without wrappers, assignments, quotes and escapes. */

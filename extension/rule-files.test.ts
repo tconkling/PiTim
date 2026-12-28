@@ -129,6 +129,40 @@ test("changed files are read again", () => {
 	assert.deepEqual(getTexts(files.load().rules).allow, []);
 });
 
+/** The rest of the file is the user's, so it keeps its contents and its indentation. */
+test("saved rules are added to the local file", () => {
+	const file = writeRules(repository, "settings.local.json", {});
+	const settings = { model: "a", permissions: { deny: ["Bash(b)"], allow: ["Bash(a)"] }, env: { A: "1" } };
+	fs.writeFileSync(file, `${JSON.stringify(settings, null, "\t")}\n`);
+	const files = new RuleFiles(repository);
+
+	files.saveAllowRules(["Bash(npm test *)", "Bash(make)"]);
+
+	settings.permissions.allow.push("Bash(npm test *)", "Bash(make)");
+	assert.equal(fs.readFileSync(file, "utf8"), `${JSON.stringify(settings, null, "\t")}\n`);
+	assert.deepEqual(getTexts(files.load().rules).allow, ["Bash(a)", "Bash(npm test *)", "Bash(make)"]);
+});
+
+/** Writing to a file that can't be parsed would lose what the user has in it. */
+test("rules aren't saved in a file that isn't valid", () => {
+	const file = writeRules(repository, "settings.local.json", {});
+	fs.writeFileSync(file, "{");
+	assert.throws(() => new RuleFiles(repository).saveAllowRules(["Bash(a)"]), SyntaxError);
+	assert.equal(fs.readFileSync(file, "utf8"), "{");
+});
+
+/** Outside a repository, or in a file that needs trust, a saved rule would be in the wrong place or have no effect. */
+test("rules can be saved only where they would apply", () => {
+	assert.equal(new RuleFiles(repository).canSaveRules(), true);
+	assert.equal(new RuleFiles(home).canSaveRules(), false);
+
+	writeRules(repository, "settings.local.json", {});
+	runGit("add", "--force", ".claude/settings.local.json");
+	assert.equal(new RuleFiles(repository).canSaveRules(), false);
+	trust(repository);
+	assert.equal(new RuleFiles(repository).canSaveRules(), true);
+});
+
 test("a file that isn't valid gives a warning and no rules", () => {
 	const user = writeRules(home, "settings.json", { allow: ["Bash"], deny: "Bash(a)" });
 	const local = writeRules(repository, "settings.local.json", {});

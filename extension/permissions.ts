@@ -1,4 +1,4 @@
-import { EVERY_COMMAND, isLineAllowed, matchesAnyCommand } from "./bash-rules.ts";
+import { EVERY_COMMAND, getPatternsToSave, isLineAllowed, matchesAnyCommand } from "./bash-rules.ts";
 import { isMcpToolAllowed, matchesMcpTool } from "./mcp-rules.ts";
 import { getToolPaths, isInside, matchesPath } from "./path-rules.ts";
 import { isReadOnlyCommand } from "./read-only-bash.ts";
@@ -117,6 +117,14 @@ function isAllowedByRules(rules: PermissionRule[], { toolName, input }: ToolCall
 		return isLineAllowed(getBashPatterns(rules), String(input.command));
 	}
 	return rules.some((rule) => rule.pattern === undefined && (rule.toolName === toolName || isMcpToolAllowed(rule.toolName, toolName)));
+}
+
+/** Returns the allow rules to save so that a call runs without a question next time, or undefined if there are none. */
+export function getRulesToSave({ toolName, input }: ToolCall, { allow }: PermissionRules): string[] | undefined {
+	if (toolName !== "bash") {
+		return undefined;
+	}
+	return getPatternsToSave(getBashPatterns(allow), String(input.command))?.map((pattern) => `Bash(${pattern})`);
 }
 
 /** Decides whether a tool call may run. */
