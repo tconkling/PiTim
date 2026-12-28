@@ -83,7 +83,7 @@ In manual mode, "Yes, and don't ask again for" adds the rules it shows to `setti
 
 These parts of Claude Code's syntax aren't supported: rules for parameters, such as `Bash(run_in_background:true)`, paths that start with `!`, and rules for tools that pi doesn't have. Pi shows a warning for each deny or ask rule that has no effect.
 
-**The rules prevent mistakes. They aren't a security boundary.** They match the text of a command, so `Bash(rm *)` doesn't stop `sh -c 'rm a'` or `/bin/rm a`, and a rule for `Edit` doesn't stop a command from writing the file. To limit what pi can do, [run it in a container or sandbox](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/containerization.md).
+**The rules prevent mistakes. They aren't a security boundary.** They match the text of a command, so `Bash(rm *)` doesn't stop `sh -c 'rm a'` or `/bin/rm a`, and a rule for `Edit` doesn't stop a command from writing the file. A rule for `Read` doesn't stop a command such as `rg` from showing the file's contents, and neither does it stop pi's `grep` tool when it searches the directory around the file. To limit what pi can do, [run it in a container or sandbox](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/containerization.md).
 
 ### Edit review
 
