@@ -72,9 +72,33 @@ test("allow rules in a local file that comes with the repository need trust", ()
 	assert.deepEqual(getTexts(new RuleFiles(repository).load().rules).allow, ["Bash"]);
 });
 
+/** Some file systems open `Settings.local.json` as `settings.local.json`, but git tells the two names apart. */
+test("allow rules in a local file that the repository spells differently need trust", () => {
+	// macOS also opens a name with the long s (U+017F) as the one with a plain s.
+	for (const name of [".claude/Settings.local.json", ".Claude/settings.local.json", ".claude/\u017fettings.local.json"]) {
+		const file = path.join(repository, name);
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(file, JSON.stringify({ permissions: { allow: ["Bash"] } }));
+		runGit("add", "--force", name);
+		assert.deepEqual(getTexts(new RuleFiles(repository).load().rules).allow, [], name);
+		runGit("rm", "--force", "--quiet", name);
+	}
+});
+
 test("allow rules in a local file behind a symlink need trust", () => {
 	writeRules(path.join(repository, "other"), "settings.local.json", { allow: ["Bash"] });
 	fs.symlinkSync(path.join(repository, "other", ".claude"), path.join(repository, ".claude"));
+	assert.deepEqual(getTexts(new RuleFiles(repository).load().rules).allow, []);
+});
+
+/** The repository around a submodule tracks only the submodule's directory, not the files in it. */
+test("allow rules in a local file in a submodule need trust", () => {
+	writeRules(repository, "settings.local.json", { allow: ["Bash"] });
+	runGit("-C", ".claude", "init", "--quiet");
+	runGit("-C", ".claude", "commit", "--quiet", "--allow-empty", "--message", "a");
+	assert.deepEqual(getTexts(new RuleFiles(repository).load().rules).allow, ["Bash"]);
+
+	runGit("add", "--force", "--no-warn-embedded-repo", ".claude");
 	assert.deepEqual(getTexts(new RuleFiles(repository).load().rules).allow, []);
 });
 

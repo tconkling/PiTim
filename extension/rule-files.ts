@@ -169,10 +169,25 @@ export class RuleFiles {
 	/** Returns whether the local settings file came with the repository instead of being the user's own. */
 	private isSupplied(localDir: string): boolean {
 		const claudeDir = path.join(localDir, ".claude");
-		const isSymlink = fs.lstatSync(claudeDir, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
-		// Prints the file's name only if git tracks it. If git fails, the file counts as supplied.
-		return isSymlink || runGit(localDir, "ls-files", "--", path.join(".claude", "settings.local.json")) !== "";
+		if (fs.lstatSync(claudeDir, { throwIfNoEntry: false })?.isSymbolicLink()) {
+			return true;
+		}
+		const trackedNames = runGit(localDir, "ls-files", "-z", "--", ":(icase).claude")?.split("\0").filter((name) => name !== "");
+		if (trackedNames === undefined) {
+			// If git fails, the file counts as supplied.
+			return true;
+		}
+		// Files are compared instead of names, because the file system can open a file under a name that git doesn't track.
+		// Git lists a submodule as its directory, without the files in it.
+		const suppliedPaths = [claudeDir, path.join(claudeDir, "settings.local.json")];
+		return trackedNames.some((name) => suppliedPaths.some((supplied) => isSameFile(supplied, path.join(localDir, name))));
 	}
+}
+
+/** Returns whether two paths lead to the same existing file or directory. */
+function isSameFile(a: string, b: string): boolean {
+	const [statsA, statsB] = [a, b].map((filePath) => fs.statSync(filePath, { bigint: true, throwIfNoEntry: false }));
+	return statsA !== undefined && statsB !== undefined && statsA.dev === statsB.dev && statsA.ino === statsB.ino;
 }
 
 /** Returns a string that changes when a file does. */
