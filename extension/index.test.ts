@@ -39,22 +39,24 @@ after(() => fs.rmSync(home, { recursive: true, force: true }));
 /** pi with only this extension loaded, and a user who can press keys in its prompt. */
 class MockPi {
 	turnAborted = false;
-	allowInPlanMode = false;
 	toolsExpanded = false;
 	activeTools = ["read", "bash", "edit", "write"];
 	private readonly tools = new Map<string, any>();
 	private readonly handlers = new Map<string, Function>();
+	private readonly turn = new AbortController();
 	private cycleMode!: (ctx: any) => void;
 	private prompt: { handleInput(key: string): void; render(width: number): string[] } | undefined;
 	private readonly ctx = {
 		mode: "tui",
-		hasUI: true,
-		abort: () => (this.turnAborted = true),
+		signal: this.turn.signal,
+		abort: () => {
+			this.turnAborted = true;
+			this.turn.abort();
+		},
 		ui: {
 			setStatus() {},
 			notify() {},
 			theme: { appearance: "dark", fg: (_color: string, text: string) => text, style: (text: string) => text },
-			confirm: async () => this.allowInPlanMode,
 			getToolsExpanded: () => this.toolsExpanded,
 			setToolsExpanded: (expanded: boolean) => (this.toolsExpanded = expanded),
 			custom: (createPrompt: Function) =>
@@ -138,7 +140,12 @@ class MockPi {
 	/** Returns the question pi is asking, waiting for it if necessary. */
 	async nextQuestion(): Promise<string> {
 		await waitUntil("pi to ask a question", () => this.prompt !== undefined);
-		return this.prompt!.render(200)[0];
+		return this.renderPrompt(200)[0];
+	}
+
+	/** Returns the lines of the open prompt in a terminal of the given width. */
+	renderPrompt(width: number): string[] {
+		return this.prompt!.render(width);
 	}
 
 	/** Presses the key of each character in turn. */
@@ -361,16 +368,70 @@ test("the system prompt describes plan and auto mode while they're on", () => {
 	assert.deepEqual(pi.startRun(sections), {});
 });
 
-test("plan mode asks before running tools that aren't known to be read-only", async () => {
+/** Read-only calls run and file changes are blocked, both without a question. */
+test("plan mode allows read-only calls and blocks file changes", async () => {
 	pi.pressShiftTab();
 	assert.equal(await pi.allows("read"), true);
 	assert.equal(await pi.allows("docs_search"), true);
-	assert.equal(await pi.allows("docs_update"), false);
 	assert.equal(await pi.allows("bash", { command: "git status" }), true);
-	assert.equal(await pi.allows("bash", { command: "npm test" }), false);
-	pi.allowInPlanMode = true;
-	assert.equal(await pi.allows("bash", { command: "npm test" }), true);
 	assert.equal(await pi.allows("write"), false);
+});
+
+/** A call that isn't known to be read-only runs if the user picks "Yes" by its number. */
+test("plan mode runs other calls after the user accepts them", async () => {
+	pi.pressShiftTab();
+
+	const running = pi.allows("docs_update", { page: 1 });
+	await pi.nextQuestion();
+	assert.deepEqual(pi.renderPrompt(80), [
+		"Plan mode: allow this call? It may not be read-only.",
+		'docs_update {"page":1}',
+		"",
+		"> 1. Yes",
+		"  2. No, and tell pi what to do differently (esc)",
+		"",
+		"1-2 or ↑↓ enter to answer",
+	]);
+	pi.press("1");
+
+	assert.equal(await running, true);
+});
+
+/** Rejecting a call stops the turn, so the calls proposed with it are blocked without a question. */
+test("rejecting a call in plan mode stops the turn and blocks the next call", async () => {
+	pi.pressShiftTab();
+
+	const running = pi.allows("bash", { command: "npm test" });
+	await pi.nextQuestion();
+	pi.press("2");
+
+	assert.equal(await running, false);
+	assert.equal(pi.turnAborted, true);
+	assert.equal(await pi.allows("bash", { command: "npm install" }), false);
+});
+
+/** The user needs to see all of a command before allowing it, whatever its length or contents. */
+test("the plan mode question wraps long commands and shows control characters", async () => {
+	pi.pressShiftTab();
+
+	const running = pi.allows("bash", { command: "npm install one two three\nrm a\r\x1b[2Kls" });
+	await pi.nextQuestion();
+	assert.deepEqual(pi.renderPrompt(20).slice(1, 5), ["npm install one two", "three", "rm a [2Kls", ""]);
+	pi.press(ESC);
+
+	assert.equal(await running, false);
+});
+
+/** Shift+Tab accepts in other prompts. Here it could run a command by accident, so it does nothing. */
+test("shift+tab doesn't answer the plan mode question", async () => {
+	pi.pressShiftTab();
+
+	const running = pi.allows("bash", { command: "npm test" });
+	await pi.nextQuestion();
+	pi.press(SHIFT_TAB);
+	pi.press("2");
+
+	assert.equal(await running, false);
 });
 
 /** The model can ask for approval of a plan only while there's a plan mode to leave. */

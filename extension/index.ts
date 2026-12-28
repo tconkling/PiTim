@@ -14,7 +14,7 @@ import {
 	type WriteOperations,
 } from "@earendil-works/pi-coding-agent";
 import { createTwoFilesPatch, diffLines } from "diff";
-import { type Color, type Component, Container, type Focusable, Input, Markdown, matchesKey, rgbColor, Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { type Color, type Component, Container, type Focusable, Input, Markdown, matchesKey, replaceControlCharacters, rgbColor, Text, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { findIde, type IdeReview, openReview, type ReviewVerdict } from "./ide-client.ts";
 import { isReadOnlyCommand } from "./read-only-bash.ts";
@@ -182,13 +182,14 @@ type Choice = "yes" | "always" | "no";
 /** A question with a list of answers, optionally followed by a text field. */
 interface Question<T> {
 	title: string;
-	// Shown on the line under the title.
+	// Shown under the title, wrapped to the width of the terminal.
 	detail?: string;
 	answers: { answer: T; label: string }[];
 	hint: string;
 	textField?: { placeholder: string; hint: string; getAnswer(text: string): T };
-	// Returns the answer `CYCLE_KEY` picks. `text` is what the text field holds, or an empty string.
-	getCycleKeyAnswer(text: string): T;
+	// Returns the answer `CYCLE_KEY` picks. `text` is what the text field holds, or an empty string. The key does nothing
+	// in a question without this.
+	getCycleKeyAnswer?(text: string): T;
 	// Picked by esc.
 	cancelAnswer: T;
 }
@@ -233,6 +234,21 @@ const PLAN_QUESTION: Question<PlanAnswer> = {
 	cancelAnswer: { mode: "plan" },
 };
 
+/** Returns the question whether plan mode may run a call that isn't known to be read-only. `call` is shown in full. */
+function getPlanModeCallQuestion(call: string): Question<"yes" | "no"> {
+	return {
+		title: "Plan mode: allow this call? It may not be read-only.",
+		// Terminal control characters could hide part of the call.
+		detail: call.split("\n").map(replaceControlCharacters).join("\n"),
+		answers: [
+			{ answer: "yes", label: "Yes" },
+			{ answer: "no", label: "No, and tell pi what to do differently (esc)" },
+		],
+		hint: "1-2 or ↑↓ enter to answer",
+		cancelAnswer: "no",
+	};
+}
+
 /**
  * Asks a question in pi's editor slot: digits pick an answer or move to the text field, arrows and enter select one.
  * Resolves undefined when `dismiss` fires.
@@ -268,7 +284,7 @@ function askInPi<T>(ctx: ExtensionContext, question: Question<T>, dismiss: Abort
 					}
 					const lines = [
 						theme.fg("accent", theme.bold(title)),
-						...(detail === undefined ? [] : [detail]),
+						...(detail === undefined ? [] : wrapTextWithAnsi(detail, width)),
 						"",
 						...answers.map(({ label }, i) =>
 							i === selected ? theme.fg("accent", `> ${i + 1}. ${label}`) : `  ${i + 1}. ${label}`,
@@ -284,7 +300,9 @@ function askInPi<T>(ctx: ExtensionContext, question: Question<T>, dismiss: Abort
 					const isTyping = isTextFieldSelected();
 					const digit = isTyping ? 0 : Number(data);
 					if (matchesKey(data, CYCLE_KEY)) {
-						done(question.getCycleKeyAnswer(getText()));
+						if (question.getCycleKeyAnswer !== undefined) {
+							done(question.getCycleKeyAnswer(getText()));
+						}
 					} else if (digit >= 1 && digit <= answers.length) {
 						done(answers[digit - 1].answer);
 					} else if (digit === rowCount) {
@@ -716,11 +734,17 @@ export default function (pi: ExtensionAPI) {
 		if (pi.getAllTools().find((tool) => tool.name === toolName)?.annotations?.readOnlyHint) {
 			return;
 		}
-		const detail = toolName === "bash" ? String(event.input.command) : `${toolName} ${JSON.stringify(event.input)}`;
-		if (ctx.hasUI && (await ctx.ui.confirm("Plan mode: allow this call? It may not be read-only.", detail))) {
-			return;
+		const call = toolName === "bash" ? String(event.input.command) : `${toolName} ${JSON.stringify(event.input)}`;
+		const dismiss = ctx.signal ?? new AbortController().signal;
+		// Rejecting one call aborts the turn while the calls proposed with it still come through here.
+		const answer = dismiss.aborted ? undefined : await askInPi(ctx, getPlanModeCallQuestion(call), dismiss);
+		if (answer === undefined) {
+			return { block: true, reason: "Operation aborted" };
 		}
-		return { block: true, reason: "Plan mode is active, and this call isn't known to be read-only. The user didn't approve it." };
+		if (answer === "no") {
+			ctx.abort();
+			return { block: true, reason: "The user rejected this call and will tell you what to do differently. Plan mode is still active." };
+		}
 	});
 
 	pi.registerCommand("ide-diff", {
