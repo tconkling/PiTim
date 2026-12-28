@@ -51,7 +51,7 @@ Shift+Tab cycles through three modes, shown in the footer. Each session starts i
 
 The files that control permissions are the Claude Code settings files listed below, `~/.claude.json`, pi's `settings.json` files, and the code of these extensions. If you work on the extensions, edits to them ask in auto mode too. To avoid that, turn the modes off in the checkout.
 
-Without a terminal UI (such as `pi -p`), nobody can answer. Calls that an ask rule matches and edits to files that control permissions are blocked, and other calls run.
+Without a terminal UI (such as `pi -p`), nobody can answer. Calls that an ask rule matches and edits to files that control permissions are blocked. If you have any deny or ask rules for `Bash`, so is a command that can't be checked, such as one with `$(...)` or `> file`. Other calls run.
 
 When a plan is ready, the model calls the `exit_plan` tool. The plan appears in the transcript, and pi asks whether to carry it out in auto or manual mode. You can also type what to change: Enter sends that and stays in plan mode, and Shift+Tab approves the plan with it. Esc stops the turn and stays in plan mode.
 
