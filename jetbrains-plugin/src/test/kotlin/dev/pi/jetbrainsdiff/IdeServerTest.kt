@@ -86,6 +86,8 @@ class IdeServerTest {
     fun `an edit to the proposal can be undone`() {
         pi.openDiff(createFile("undone.txt", "old\n"), "proposed\n", "tab")
         val rightSide = (waitForDiff("tab").contents[1] as DocumentContent).document
+        // The tab opens before the diff viewer creates its editors.
+        waitUntil("the proposal's editor") { runInEdtAndGet { EditorFactory.getInstance().getEditors(rightSide, project).isNotEmpty() } }
 
         runInEdtAndWait {
             WriteCommandAction.runWriteCommandAction(project) { rightSide.insertString(0, "typed in the IDE\n") }
