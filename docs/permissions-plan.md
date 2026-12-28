@@ -131,7 +131,7 @@ The prompt for a command has a "Yes, and don't ask again for" answer that shows 
 
 - [x] Move the prompt (`askInPi` and `Question`) into its own file.
 - [x] Move modes, plan mode and `exit_plan` into a second extension, connected through the two events that edit review sends. Put the review logic in its own file without `pi-tui` imports, so that the omp version can share it. Test each extension without the other, and both together.
-- [ ] Update the README: what each extension does, and how to turn one off. Check in pi that each one loads alone and that both work together.
+- [x] Update the README: what each extension does, and how to turn one off. Check in pi that each one loads alone and that both work together.
 
 ### Stage 2: the decision function
 

@@ -2,7 +2,12 @@
 
 Shows every `edit` and `write` that pi proposes in a JetBrains IDE's diff viewer, or in the terminal without one, and applies it only when you accept.
 
-There are two parts: a pi extension (`extension/`) and an IDE plugin (`jetbrains-plugin/`). The plugin also serves Claude Code, as a replacement for the Claude Code JetBrains plugin that leaves keyboard focus alone.
+There are two parts: a pi package (`extension/`) and an IDE plugin (`jetbrains-plugin/`). The package holds two extensions, which work alone or together:
+
+- **Edit review** (`edit-review.ts`) shows each change and waits for your answer.
+- **Modes** (`modes.ts`) adds auto, manual and plan mode on Shift+Tab.
+
+The IDE plugin also serves Claude Code, as a replacement for the Claude Code JetBrains plugin that leaves keyboard focus alone.
 
 ## Install the plugin
 
@@ -14,7 +19,7 @@ Open a new terminal tab after installing. Terminals opened earlier don't have th
 
 ## Use with pi
 
-Install the extension from GitHub:
+Install the package from GitHub:
 
 ```
 pi install git:github.com/tconkling/PiJetBrainsDiff
@@ -22,9 +27,25 @@ pi install git:github.com/tconkling/PiJetBrainsDiff
 
 This adds the package to `packages` in `~/.pi/agent/settings.json`. If you copy that file to another machine, pi installs the package there the next time it starts. `pi update --extensions` updates it.
 
-To work on the extension, use a local checkout instead. Run `npm install` in it once, then start pi with `pi -e path/to/PiJetBrainsDiff` or add the directory to `extensions` in `~/.pi/agent/settings.json`.
+To work on the extensions, use a local checkout instead. Run `npm install` in it once, then start pi with `pi -e path/to/PiJetBrainsDiff` or add the directory to `extensions` in `~/.pi/agent/settings.json`.
 
-`/ide-diff` reports which IDE window is in use; `/ide-diff off` and `/ide-diff on` switch to auto and manual mode.
+### Turn one extension off
+
+Run `pi config` and disable `edit-review.ts` or `modes.ts`. You can also edit `~/.pi/agent/settings.json`. For a package installed from GitHub, exclude the file in its entry in `packages`:
+
+```json
+{ "packages": [{ "source": "git:github.com/tconkling/PiJetBrainsDiff", "extensions": ["!extension/modes.ts"] }] }
+```
+
+For a local checkout, list only the file you want in `extensions`:
+
+```json
+{ "extensions": ["/path/to/PiJetBrainsDiff/extension/edit-review.ts"] }
+```
+
+Without the modes, every edit is reviewed until you turn review off, with `/ide-diff off` or the second answer to a diff. That lasts for the session. Without edit review, manual mode doesn't ask about edits, and plan mode still blocks them.
+
+### Modes
 
 Shift+Tab cycles through three modes, shown in the footer. Each session starts in manual mode.
 
@@ -34,11 +55,15 @@ Shift+Tab cycles through three modes, shown in the footer. Each session starts i
 
 When a plan is ready, the model calls the `exit_plan` tool. The plan appears in the transcript, and pi asks whether to carry it out in auto or manual mode. You can also type what to change: Enter sends that and stays in plan mode, and Shift+Tab approves the plan with it. Esc stops the turn and stays in plan mode.
 
-Pi reserves Shift+Tab for cycling the thinking level, and skips the extension's shortcut until you move that in `~/.pi/agent/keybindings.json`:
+Pi reserves Shift+Tab for cycling the thinking level, and skips the modes extension's shortcut until you move that in `~/.pi/agent/keybindings.json`:
 
 ```json
 { "app.thinking.cycle": "alt+t" }
 ```
+
+### Edit review
+
+`/ide-diff` reports whether edits are reviewed and which IDE window is in use. `/ide-diff off` and `/ide-diff on` switch to auto and manual mode.
 
 Answer a diff in the IDE or in pi's prompt, whichever is closer. In pi, 1 accepts, 2 or Shift+Tab accepts this and every other open diff and switches to auto mode, and 3 or Esc rejects and stops the turn so you can say what to do instead.
 
@@ -48,7 +73,7 @@ In the transcript, a `write` that replaces a file's contents shows a diff. A new
 
 ## How it works
 
-The extension replaces pi's `edit` and `write` tools with the built-in ones plus custom file operations. The built-in tool computes the new file contents; the custom `writeFile` sends them to the IDE and waits:
+Edit review replaces pi's `edit` and `write` tools with the built-in ones plus custom file operations. The built-in tool computes the new file contents; the custom `writeFile` sends them to the IDE and waits:
 
 - **Accept**, in either place: writes the contents the IDE returns, including your edits in the diff. If you edited, the tool result includes a patch from the model's proposal to what you accepted.
 - **Accept, after the file changed on disk during the review**: applies the accepted change to the file's current contents and tells the model that the file changed. If both changes touch the same or adjacent lines, the tool fails, the file keeps what is on disk, and the error includes the change you accepted so the model can propose it again.
@@ -108,7 +133,7 @@ The plugin needs no libraries beyond the platform. Its WebSocket server is a sma
 
 ## Development
 
-- `npm test` type-checks the extension and tests it against a mock IDE.
+- `npm test` type-checks the extensions and tests them against a mock pi and a mock IDE.
 - `./gradlew test` in `jetbrains-plugin/` tests the plugin in a headless IDE. Focus, window order and the badge need a real desktop, so check those by hand.
 - `./gradlew runLocalIde -PlocalIde=/Applications/Rider.app -PopenProject=<dir>` in `jetbrains-plugin/` runs the plugin in a sandboxed copy of an installed IDE.
 - `probe.mjs` connects to the first server in `~/.claude/ide`: `node probe.mjs list` lists the IDE's tools; `node probe.mjs diff <file> <contents>` opens one diff and prints the answer.
