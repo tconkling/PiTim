@@ -222,50 +222,95 @@ class IdeConnection {
 }
 
 /**
- * Shows `proposed` against the file on disk in the IDE's diff viewer and waits for the user's verdict. Closes the tab
- * and rejects with "Operation aborted" when `signal` fires.
+ * A diff open in the IDE. [verdict] settles when the user answers in the IDE or through [answer].
  */
-export async function reviewInIde(endpoint: IdeEndpoint, filePath: string, proposed: string, tabName: string, signal: AbortSignal | undefined): Promise<ReviewVerdict> {
+export interface IdeReview {
+	verdict: Promise<ReviewVerdict>;
+	/**
+	 * Answers the diff from pi. With the pi plugin an accepted diff still returns what the IDE holds, including edits
+	 * made there; with the Claude Code plugin the tab is closed and an accept returns `proposed`.
+	 */
+	answer(accept: boolean): Promise<void>;
+}
+
+function verdictFrom(result: any, proposed: string): ReviewVerdict {
+	const texts: string[] = (result?.content ?? []).map((c: any) => (typeof c?.text === "string" ? c.text : ""));
+	if (result?.isError) {
+		throw new Error(`IDE could not show the diff: ${texts.join(" ")}`);
+	}
+	if (texts[0] === "FILE_SAVED") {
+		return { kind: "accepted", contents: texts[1] ?? proposed };
+	}
+	if (texts[0] === "DIFF_REJECTED") {
+		return { kind: "rejected" };
+	}
+	return { kind: "closed", detail: texts.join(" ").slice(0, 200) };
+}
+
+/**
+ * Shows `proposed` against the file on disk in the IDE's diff viewer. The verdict comes from the IDE or from
+ * [IdeReview.answer]. Closes the tab and rejects with "Operation aborted" when `signal` fires.
+ */
+export async function openReview(endpoint: IdeEndpoint, filePath: string, proposed: string, tabName: string, signal: AbortSignal | undefined): Promise<IdeReview> {
 	const conn = await IdeConnection.open(endpoint);
-	const onAbort = () => {
-		conn.request("tools/call", { name: "close_tab", arguments: { tab_name: tabName } })
-			.catch(() => {})
-			.finally(() => conn.close());
-	};
+	let canResolve = false;
 	try {
-		signal?.addEventListener("abort", onAbort, { once: true });
-		const diff = conn.request("tools/call", {
+		const tools = await conn.request("tools/list", {});
+		canResolve = (tools?.tools ?? []).some((t: any) => t?.name === "resolve_diff");
+	} catch {
+		// An IDE without tools/list still has openDiff and close_tab.
+	}
+	const closeTab = () => conn.request("tools/call", { name: "close_tab", arguments: { tab_name: tabName } }).catch(() => {});
+	const onAbort = () => {
+		closeTab().finally(() => conn.close());
+	};
+	signal?.addEventListener("abort", onAbort, { once: true });
+
+	let answered: ((v: ReviewVerdict) => void) | undefined;
+	const answeredInPi = new Promise<ReviewVerdict>((resolve) => (answered = resolve));
+	const diff = conn
+		.request("tools/call", {
 			name: "openDiff",
-			arguments: {
-				old_file_path: filePath,
-				new_file_path: filePath,
-				new_file_contents: proposed,
-				tab_name: tabName,
-			},
-		});
-		const aborted = new Promise<never>((_, reject) => {
-			if (signal?.aborted) {
-				onAbort();
-				reject(new Error("Operation aborted"));
-			}
-			signal?.addEventListener("abort", () => reject(new Error("Operation aborted")), { once: true });
-		});
-		const result = await Promise.race([diff, aborted]);
-		const texts: string[] = (result?.content ?? []).map((c: any) => (typeof c?.text === "string" ? c.text : ""));
-		if (result?.isError) {
-			throw new Error(`IDE could not show the diff: ${texts.join(" ")}`);
+			arguments: { old_file_path: filePath, new_file_path: filePath, new_file_contents: proposed, tab_name: tabName },
+		})
+		.then((result) => verdictFrom(result, proposed));
+	const aborted = new Promise<never>((_, reject) => {
+		if (signal?.aborted) {
+			onAbort();
+			reject(new Error("Operation aborted"));
 		}
-		if (texts[0] === "FILE_SAVED") {
-			return { kind: "accepted", contents: texts[1] ?? proposed };
-		}
-		if (texts[0] === "DIFF_REJECTED") {
-			return { kind: "rejected" };
-		}
-		return { kind: "closed", detail: texts.join(" ").slice(0, 200) };
-	} finally {
+		signal?.addEventListener("abort", () => reject(new Error("Operation aborted")), { once: true });
+	});
+	let settled = false;
+	const verdict = Promise.race([diff, answeredInPi, aborted]).finally(() => {
+		settled = true;
 		signal?.removeEventListener("abort", onAbort);
 		if (!signal?.aborted) {
 			conn.close();
 		}
-	}
+	});
+	// Callers may never await the losing promises.
+	diff.catch(() => {});
+	aborted.catch(() => {});
+
+	return {
+		verdict,
+		async answer(accept: boolean) {
+			if (canResolve) {
+				try {
+					const result = await conn.request("tools/call", { name: "resolve_diff", arguments: { tab_name: tabName, verdict: accept ? "accept" : "reject" } });
+					if (result?.content?.[0]?.text === "RESOLVED") {
+						return; // openDiff answers with the verdict
+					}
+				} catch {
+					// The connection closes once openDiff has answered, possibly before resolve_diff's reply arrives.
+				}
+			}
+			if (settled) {
+				return;
+			}
+			answered!(accept ? { kind: "accepted", contents: proposed } : { kind: "rejected" });
+			await closeTab();
+		},
+	};
 }

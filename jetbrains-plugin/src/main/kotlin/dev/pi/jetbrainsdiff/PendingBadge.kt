@@ -33,7 +33,7 @@ object PendingBadge {
         val counts = ProjectManager.getInstance().openProjects
             .filter { !it.isDisposed }
             .mapNotNull { project ->
-                val server = project.getServiceIfCreated(PiIdeServer::class.java) ?: return@mapNotNull null
+                val server = project.getServiceIfCreated(IdeServer::class.java) ?: return@mapNotNull null
                 val frame = server.reviews.frame ?: return@mapNotNull null
                 frame to server.reviews.unseenCount
             }

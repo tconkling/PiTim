@@ -1,8 +1,12 @@
 <idea-plugin>
+    <name>Agent Diff Review</name>
     <description><![CDATA[
-        Shows every edit and write that the pi coding agent proposes in the IDE diff
-        viewer, and lets you accept, edit or reject it. Diffs open as editor tabs without taking keyboard focus or
+        Shows every edit that the pi coding agent or Claude Code proposes in the IDE diff viewer, and lets you accept,
+        edit or reject it there or in the agent's own prompt. Diffs open as editor tabs without taking keyboard focus or
         raising the window; a badge on the app icon counts diffs waiting in windows you are not in.
+        <p>For Claude Code it replaces the Claude Code [Beta] plugin: the same IDE integration (diffs, open files,
+        diagnostics, the current selection, Send to Claude Code, clickable file references in the terminal) without
+        the focus changes. Disable the Claude Code plugin to use it.</p>
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>
@@ -10,5 +14,7 @@
 
     <extensions defaultExtensionNs="com.intellij">
         <postStartupActivity implementation="dev.pi.jetbrainsdiff.PiStartupActivity"/>
+        <consoleFilterProvider implementation="dev.pi.jetbrainsdiff.FileLinkFilterProvider"/>
+        <notificationGroup id="Agent Diff Review" displayType="BALLOON"/>
     </extensions>
 </idea-plugin>

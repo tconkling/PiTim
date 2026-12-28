@@ -5,6 +5,6 @@ import com.intellij.openapi.startup.ProjectActivity
 
 class PiStartupActivity : ProjectActivity {
     override suspend fun execute(project: Project) {
-        PiIdeServer.getInstance(project).start()
+        IdeServer.getInstance(project).start()
     }
 }

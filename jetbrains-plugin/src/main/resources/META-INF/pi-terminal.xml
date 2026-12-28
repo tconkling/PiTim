@@ -2,4 +2,11 @@
     <extensions defaultExtensionNs="org.jetbrains.plugins.terminal">
         <shellExecOptionsCustomizer implementation="dev.pi.jetbrainsdiff.PiTerminalCustomizer"/>
     </extensions>
+    <actions>
+        <action id="dev.pi.jetbrainsdiff.SendToClaude" class="dev.pi.jetbrainsdiff.SendToClaudeAction"
+                text="Send to Claude Code" description="Send the current file and selected lines to Claude Code as an at-mention">
+            <keyboard-shortcut keymap="$default" first-keystroke="alt ctrl K"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+    </actions>
 </idea-plugin>

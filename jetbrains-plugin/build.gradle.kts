@@ -1,4 +1,5 @@
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
+import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -23,7 +24,20 @@ dependencies {
             providers.gradleProperty("platformVersion").get(),
         )
         bundledPlugin("org.jetbrains.plugins.terminal")
+        testFramework(TestFrameworkType.Platform)
+        testFramework(TestFrameworkType.JUnit5)
     }
+    testImplementation(kotlin("test"))
+    testImplementation("org.junit.jupiter:junit-jupiter:5.12.1")
+    // JetBrains' JUnit 5 session listener loads `junit.framework.TestCase`.
+    testImplementation("junit:junit:4.13.2")
+}
+
+tasks.test {
+    useJUnitPlatform()
+    // Lock files go to `~/.pi/ide` and `~/.claude/ide`. In the real home directory, pi and Claude Code
+    // sessions on this machine would connect to the test's servers.
+    systemProperty("user.home", layout.buildDirectory.dir("test-home").get().asFile.path)
 }
 
 kotlin {
@@ -37,7 +51,7 @@ intellijPlatform {
     buildSearchableOptions = false
     pluginConfiguration {
         id = "dev.pi.jetbrains-diff"
-        name = "pi Diff Review"
+        name = "Agent Diff Review"
         version = project.version.toString()
         vendor {
             name = "pi"

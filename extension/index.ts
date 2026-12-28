@@ -9,7 +9,8 @@ import {
 	type WriteOperations,
 } from "@earendil-works/pi-coding-agent";
 import { createTwoFilesPatch } from "diff";
-import { findIde, reviewInIde } from "./ide-client.ts";
+import { truncateToWidth } from "@earendil-works/pi-tui";
+import { findIde, type IdeReview, openReview, type ReviewVerdict } from "./ide-client.ts";
 
 const STATUS_KEY = "ide-diff";
 
@@ -47,6 +48,62 @@ function restoreEncoding(returned: string, proposed: string): string {
 	return result;
 }
 
+type Choice = "yes" | "always" | "no";
+
+const CHOICES: { choice: Choice; label: string }[] = [
+	{ choice: "yes", label: "Yes" },
+	{ choice: "always", label: "Yes, and don't ask again this session" },
+	{ choice: "no", label: "No, and tell pi what to do differently (esc)" },
+];
+
+/**
+ * Asks in pi's editor slot whether to apply the change shown in the IDE: 1-3 picks, arrows and enter select, esc is
+ * "no". Resolves undefined when `dismiss` fires, which happens once the user answers in the IDE.
+ */
+function askInPi(ctx: ExtensionContext, title: string, dismiss: AbortSignal): Promise<Choice | undefined> {
+	if (ctx.mode !== "tui" || dismiss.aborted) {
+		return new Promise(() => {}); // only the IDE can answer
+	}
+	return ctx.ui.custom<Choice | undefined>(
+		(tui, theme, keybindings, done) => {
+			let selected = 0;
+			dismiss.addEventListener("abort", () => done(undefined), { once: true });
+			return {
+				render(width: number): string[] {
+					const lines = [
+						theme.fg("accent", theme.bold(title)),
+						"",
+						...CHOICES.map(({ label }, i) =>
+							i === selected ? theme.fg("accent", `> ${i + 1}. ${label}`) : `  ${i + 1}. ${label}`,
+						),
+						"",
+						theme.fg("dim", "1-3 or ↑↓ enter to answer here, or accept/reject in the IDE"),
+					];
+					return lines.map((line) => truncateToWidth(line, width));
+				},
+				handleInput(data: string): void {
+					const digit = Number(data);
+					if (digit >= 1 && digit <= CHOICES.length) {
+						done(CHOICES[digit - 1].choice);
+					} else if (keybindings.matches(data, "tui.select.up") || data === "k") {
+						selected = (selected + CHOICES.length - 1) % CHOICES.length;
+						tui.requestRender();
+					} else if (keybindings.matches(data, "tui.select.down") || data === "j") {
+						selected = (selected + 1) % CHOICES.length;
+						tui.requestRender();
+					} else if (keybindings.matches(data, "tui.select.confirm")) {
+						done(CHOICES[selected].choice);
+					} else if (keybindings.matches(data, "tui.select.cancel")) {
+						done("no");
+					}
+				},
+				invalidate() {},
+			};
+		},
+		{ blocked: { kind: "permission", message: title } },
+	);
+}
+
 export default function (pi: ExtensionAPI) {
 	let enabled = true;
 
@@ -68,11 +125,11 @@ export default function (pi: ExtensionAPI) {
 			const tabName = `[pi] ${path.basename(filePath)} (${toolCallId.slice(-4)})`;
 			ctx.ui.setStatus(STATUS_KEY, `awaiting review in ${ide.ideName}: ${path.basename(filePath)}`);
 			try {
-				let verdict;
+				// IntelliJ documents hold LF text only; restoreEncoding puts the BOM and CRLF back on accept.
+				const shown = normalizeEol(content.replace(/^\uFEFF/, ""));
+				let review: IdeReview;
 				try {
-					// IntelliJ documents hold LF text only; restoreEncoding puts the BOM and CRLF back on accept.
-					const shown = normalizeEol(content.replace(/^\uFEFF/, ""));
-					verdict = await reviewInIde(ide, filePath, shown, tabName, signal);
+					review = await openReview(ide, filePath, shown, tabName, signal);
 				} catch (e) {
 					if (signal?.aborted) {
 						throw e;
@@ -81,6 +138,50 @@ export default function (pi: ExtensionAPI) {
 					await plainWrite(filePath, content);
 					outcome.written = content;
 					return;
+				}
+
+				// From here on only the user's approval writes the change. If the IDE fails, the prompt in pi stays open.
+				const verdictInIde = review.verdict.catch((e: Error): Promise<ReviewVerdict> => {
+					if (signal?.aborted) {
+						throw e;
+					}
+					if (ctx.mode !== "tui") {
+						throw new Error(`The IDE review failed (${e.message}). The file is unchanged.`);
+					}
+					ctx.ui.notify(`Lost the diff in ${ide.ideName} (${e.message}). Answer in pi instead.`, "warning");
+					return new Promise(() => {});
+				});
+				const dismiss = new AbortController();
+				const onAbort = () => dismiss.abort();
+				signal?.addEventListener("abort", onAbort, { once: true });
+				let choice: Choice | undefined;
+				let verdict: ReviewVerdict;
+				try {
+					const asked = askInPi(ctx, `Apply this change to ${path.basename(filePath)}? (also open in ${ide.ideName})`, dismiss.signal);
+					const first = await Promise.race([verdictInIde, asked]);
+					if (signal?.aborted) {
+						throw new Error("Operation aborted");
+					}
+					if (typeof first === "string") {
+						choice = first;
+						await review.answer(choice !== "no");
+						// The IDE returns the contents with the user's edits. Without the IDE there are none.
+						verdict = await review.verdict.catch(() => ({ kind: "accepted", contents: shown }));
+					} else {
+						verdict = first ?? { kind: "rejected" };
+					}
+				} finally {
+					signal?.removeEventListener("abort", onAbort);
+					dismiss.abort();
+				}
+				if (choice === "always") {
+					enabled = false;
+					ctx.ui.notify("Edits are applied without review for the rest of this session. /ide-diff on turns review back on.", "info");
+				}
+				if (choice === "no") {
+					// Like Claude Code: stop the turn so the user can say what to do instead.
+					ctx.abort();
+					throw new Error("The user rejected this change and will tell you what to do differently. The file is unchanged.");
 				}
 				if (verdict.kind === "rejected") {
 					throw new Error("The user rejected this change in the IDE diff viewer. The file is unchanged.");
@@ -101,8 +202,8 @@ export default function (pi: ExtensionAPI) {
 		if (outcome.written === undefined || outcome.proposed === undefined || outcome.filePath === undefined) {
 			return undefined;
 		}
-		const before = normalizeEol(outcome.proposed);
-		const after = normalizeEol(outcome.written);
+		const before = normalizeEol(outcome.proposed.replace(/^\uFEFF/, ""));
+		const after = normalizeEol(outcome.written.replace(/^\uFEFF/, ""));
 		if (before === after) {
 			return undefined;
 		}

@@ -1,0 +1,178 @@
+package dev.pi.jetbrainsdiff
+
+import com.google.gson.JsonParser
+import com.intellij.diff.chains.SimpleDiffRequestChain
+import com.intellij.diff.contents.DocumentContent
+import com.intellij.diff.editor.ChainDiffVirtualFile
+import com.intellij.diff.requests.ContentDiffRequest
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.testFramework.junit5.TestApplication
+import com.intellij.testFramework.junit5.fixture.fileEditorManagerFixture
+import com.intellij.testFramework.junit5.fixture.projectFixture
+import com.intellij.testFramework.junit5.fixture.tempPathFixture
+import com.intellij.testFramework.runInEdtAndGet
+import com.intellij.testFramework.runInEdtAndWait
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.net.http.WebSocketHandshakeException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.ExecutionException
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** Drives a project window's servers the way pi and Claude Code do: over their WebSockets. */
+@TestApplication
+class IdeServerTest {
+    private val projectDirFixture = tempPathFixture()
+    private val projectDir by projectDirFixture
+    private val projectFixture = projectFixture(projectDirFixture, openAfterCreation = true)
+    private val project by projectFixture
+
+    // The default editor manager in tests can only open text files, not diffs.
+    private val editorsFixture = projectFixture.fileEditorManagerFixture()
+    private val editors by editorsFixture
+
+    private lateinit var server: IdeServer
+    private lateinit var pi: TestClient
+
+    @BeforeEach
+    fun connect() {
+        server = IdeServer.getInstance(project)
+        server.start()
+        pi = TestClient(server, Flavor.PI)
+    }
+
+    @AfterEach
+    fun disconnect() = pi.close()
+
+    /** Accepting returns the right side as the user left it. The text is long enough to need large WebSocket frames. */
+    @Test
+    fun `accepting a diff returns the contents edited in the IDE`() {
+        val file = createFile("accepted.txt", "old\n")
+        val proposal = "proposed line\n".repeat(10_000)
+
+        val verdict = pi.openDiff(file, proposal, "tab")
+        val rightSide = (waitForDiff("tab").contents[1] as DocumentContent).document
+        runInEdtAndWait {
+            WriteCommandAction.runWriteCommandAction(project) { rightSide.insertString(0, "typed in the IDE\n") }
+        }
+        assertEquals(listOf("RESOLVED"), pi.call("resolve_diff", "tab_name" to "tab", "verdict" to "accept").await())
+
+        assertEquals(listOf("FILE_SAVED", "typed in the IDE\n$proposal"), verdict.await())
+        assertEquals(emptyList(), openTabs())
+    }
+
+    /** Closing the tab without choosing rejects the change. The file under review doesn't exist yet. */
+    @Test
+    fun `closing the tab of a new file's diff rejects it`() {
+        val verdict = pi.openDiff(projectDir.resolve("new-dir/new.txt"), "text\n", "tab")
+        waitForDiff("tab")
+
+        runInEdtAndWait { editors.closeFile(editors.openFiles.single()) }
+
+        assertEquals(listOf("DIFF_REJECTED"), verdict.await())
+    }
+
+    /** Nobody can receive the verdict of a disconnected agent's diff, so its tab closes. */
+    @Test
+    fun `a diff closes when its agent disconnects`() {
+        pi.openDiff(createFile("orphaned.txt", "old\n"), "new\n", "tab")
+        waitForDiff("tab")
+
+        pi.close()
+
+        waitUntil("the diff to close") { openTabs().isEmpty() }
+    }
+
+    /** A second diff under an open tab's name takes its place. */
+    @Test
+    fun `reusing a tab name rejects the earlier diff`() {
+        val file = createFile("reused.txt", "old\n")
+        val first = pi.openDiff(file, "first\n", "tab")
+        waitForDiff("tab")
+
+        val second = pi.openDiff(file, "second\n", "tab")
+
+        assertEquals(listOf("DIFF_REJECTED"), first.await())
+        assertEquals("second\n", (waitForDiff("tab").contents[1] as DocumentContent).document.text)
+        assertFalse(second.isDone)
+    }
+
+    /** `close_tab` takes either a diff's tab name or the path of an open file. */
+    @Test
+    fun `close_tab closes diffs by name and files by path`() {
+        val file = createFile("closed.txt", "old\n")
+        pi.call("openFile", "filePath" to file.toString()).await()
+        val verdict = pi.openDiff(file, "new\n", "tab")
+        waitForDiff("tab")
+
+        pi.call("close_tab", "tab_name" to "tab").await()
+        assertEquals(listOf("DIFF_REJECTED"), verdict.await())
+        assertEquals(listOf("closed.txt"), openTabs())
+
+        pi.call("close_tab", "tab_name" to file.toString()).await()
+        assertEquals(emptyList(), openTabs())
+    }
+
+    /** `openFile` selects the requested text, and Claude Code hears about every new selection. */
+    @Test
+    fun `selecting text in a file sends the selection to Claude Code`() {
+        val file = createFile("selected.txt", "one\ntwo three\nfour\n")
+        TestClient(server, Flavor.CLAUDE).use { claude ->
+            claude.call("openFile", "filePath" to file.toString(), "startText" to "two", "endText" to "fo").await()
+
+            val expected = JsonParser.parseString(
+                """
+                {
+                  "jsonrpc": "2.0",
+                  "method": "selection_changed",
+                  "params": {
+                    "selection": { "start": { "line": 1, "character": 0 }, "end": { "line": 2, "character": 2 } },
+                    "text": "two three\nfo",
+                    "filePath": "$file"
+                  }
+                }
+                """,
+            )
+            assertEquals(expected, claude.nextNotification())
+        }
+    }
+
+    /** Any local process can reach the port, so only one that can read the lock file gets in. */
+    @Test
+    fun `a client with the wrong token is refused`() {
+        val failure = assertThrows<ExecutionException> { TestClient(server, Flavor.PI, authToken = "wrong") }
+
+        assertEquals(401, (failure.cause as WebSocketHandshakeException).response.statusCode())
+    }
+
+    /** An IDE that crashed leaves its lock file behind. Lock files of running IDEs stay. */
+    @Test
+    fun `starting a server deletes only the lock files of dead processes`() {
+        val exited = ProcessBuilder("true").start().also { it.waitFor() }
+        val dead = Files.writeString(Flavor.PI.lockDir.resolve("1.lock"), """{"pid": ${exited.pid()}}""")
+        val alive = Files.writeString(Flavor.PI.lockDir.resolve("2.lock"), """{"pid": ${ProcessHandle.current().pid()}}""")
+
+        Endpoint(Flavor.PI, server).close()
+
+        assertFalse(Files.exists(dead))
+        assertTrue(Files.deleteIfExists(alive))
+    }
+
+    private fun createFile(name: String, contents: String): Path = Files.writeString(projectDir.resolve(name), contents)
+
+    private fun openTabs(): List<String> = runInEdtAndGet { editors.openFiles.map { it.name } }
+
+    /** Waits until the diff named [tabName] is open and returns what it shows. */
+    private fun waitForDiff(tabName: String): ContentDiffRequest {
+        waitUntil("the diff $tabName to open") { tabName in openTabs() }
+        val tab = runInEdtAndGet { editors.openFiles.single { it.name == tabName } }
+        return ((tab as ChainDiffVirtualFile).chain as SimpleDiffRequestChain).requests.single().let {
+            (it as SimpleDiffRequestChain.DiffRequestProducerWrapper).request as ContentDiffRequest
+        }
+    }
+}
