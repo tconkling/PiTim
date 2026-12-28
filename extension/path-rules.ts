@@ -25,10 +25,20 @@ export function getToolPaths(requested: string, cwd: string): string[] {
 	return [...new Set([absolute, getRealPath(absolute)])];
 }
 
-/** Returns the path from a directory to a file in it, in lower case and with slashes, or undefined if it isn't in there. */
+/** Returns a path or pattern in the form in which they're compared. Spellings that can open the same file have the same form. */
+function getComparableForm(text: string): string {
+	// File systems on macOS and Windows ignore case. If a file doesn't exist as requested, pi's tools also try other
+	// apostrophes, spaces and forms of accented letters.
+	return text
+		.normalize("NFC")
+		.replace(/\u2019/g, "'")
+		.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ")
+		.toLowerCase();
+}
+
+/** Returns the comparable path from a directory to a file in it, with slashes, or undefined if it isn't in there. */
 function getInnerPath(directory: string, filePath: string): string | undefined {
-	// File systems on macOS and Windows ignore case.
-	const relative = path.relative(directory.toLowerCase(), filePath.toLowerCase()).split(path.sep).join("/");
+	const relative = path.relative(getComparableForm(directory), getComparableForm(filePath)).split(path.sep).join("/");
 	return relative === ".." || relative.startsWith("../") || path.isAbsolute(relative) ? undefined : relative;
 }
 
@@ -78,7 +88,7 @@ function getExpression(segments: string[], isAnchored: boolean): RegExp {
 /** Returns whether a pattern can be matched. One with a range in the wrong order, such as `[z-a]`, can't. */
 export function isValidPattern(pattern: string): boolean {
 	try {
-		getExpression(pattern.toLowerCase().split("/"), true);
+		getExpression(getComparableForm(pattern).split("/"), true);
 		return true;
 	} catch {
 		return false;
@@ -111,8 +121,7 @@ export function matchesPath(pattern: string, filePaths: string[], patternDir: st
 	while (isAnchored && segments.length > 1 && !/[*?[\\]/.test(segments[0])) {
 		base = path.join(base, segments.shift()!);
 	}
-	// The paths it's compared with are in lower case.
-	const expression = getExpression(segments.map((segment) => segment.toLowerCase()), isAnchored);
+	const expression = getExpression(segments.map(getComparableForm), isAnchored);
 	return [base, getRealPath(base)].some((root) =>
 		filePaths.some((filePath) => {
 			const innerPath = getInnerPath(root, filePath);

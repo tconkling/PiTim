@@ -52,6 +52,21 @@ test("patterns use gitignore's wildcards", () => {
 	assertMatches("a\\*", ["a*"], ["ab"]);
 });
 
+/** Pi's tools open a file under similar spellings of its name, so a rule has to match all of them. */
+test("apostrophes, spaces and accents match in every spelling", () => {
+	const spellings = [
+		["it's.txt", "it\u2019s.txt"],
+		["at 9 AM.txt", "at 9\u202FAM.txt"],
+		["a b.txt", "a\u00A0b.txt"],
+		["caf\u00e9.txt", "cafe\u0301.txt"],
+	];
+	for (const [plain, special] of spellings) {
+		assertMatches(plain, [plain, special], []);
+		assertMatches(special, [plain, special], []);
+		assertMatches(`${special}/**`, [`${plain}/a`], []);
+	}
+});
+
 /** A symlink is another name for a file, so neither the rule nor the path can get around the other through one. */
 test("rules match through symlinks on either side", () => {
 	assertMatches("secrets/**", ["~/link/new/a.txt"], []);
