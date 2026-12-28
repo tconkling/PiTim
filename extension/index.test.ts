@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import { initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { createEventBus, type ExtensionAPI, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { MockIde } from "./mock-ide.ts";
 import { isReadOnlyCommand } from "./read-only-bash.ts";
 
@@ -12,7 +12,8 @@ import { isReadOnlyCommand } from "./read-only-bash.ts";
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-diff-test-"));
 process.env.HOME = home;
 delete process.env.PI_IDE_PORT;
-const { default: extension } = await import("./index.ts");
+const { default: editReview } = await import("./edit-review.ts");
+const { default: modes } = await import("./modes.ts");
 
 const LOCK_DIR = path.join(home, ".pi", "ide");
 const YES = "1";
@@ -31,23 +32,26 @@ let pi: MockPi;
 beforeEach(async () => {
 	project = fs.mkdtempSync(path.join(home, "project-"));
 	ide = await MockIde.start(LOCK_DIR, project);
-	pi = new MockPi();
+	pi = new MockPi([editReview, modes]);
 });
 afterEach(() => ide.stop());
 after(() => fs.rmSync(home, { recursive: true, force: true }));
 
-/** pi with only this extension loaded, and a user who can press keys in its prompt. */
+/** pi with the given extensions loaded, and a user who can press keys in their prompts. */
 class MockPi {
 	turnAborted = false;
 	toolsExpanded = false;
 	activeTools = ["read", "bash", "edit", "write"];
+	readonly notifications: string[] = [];
 	private readonly tools = new Map<string, any>();
+	private readonly commands = new Map<string, any>();
 	private readonly handlers = new Map<string, Function>();
 	private readonly turn = new AbortController();
 	private cycleMode!: (ctx: any) => void;
 	private prompt: { handleInput(key: string): void; render(width: number): string[] } | undefined;
 	private readonly ctx = {
 		mode: "tui",
+		cwd: home,
 		signal: this.turn.signal,
 		abort: () => {
 			this.turnAborted = true;
@@ -55,7 +59,7 @@ class MockPi {
 		},
 		ui: {
 			setStatus() {},
-			notify() {},
+			notify: (message: string) => this.notifications.push(message),
 			theme: { appearance: "dark", fg: (_color: string, text: string) => text, style: (text: string) => text },
 			getToolsExpanded: () => this.toolsExpanded,
 			setToolsExpanded: (expanded: boolean) => (this.toolsExpanded = expanded),
@@ -72,16 +76,23 @@ class MockPi {
 		},
 	};
 
-	constructor() {
-		extension({
+	constructor(extensions: ((pi: ExtensionAPI) => void)[]) {
+		const api = {
 			registerTool: (tool: any) => this.tools.set(tool.name, tool),
-			registerCommand() {},
+			registerCommand: (name: string, command: any) => this.commands.set(name, command),
 			registerShortcut: (_key: string, { handler }: any) => (this.cycleMode = handler),
 			on: (event: string, handler: Function) => this.handlers.set(event, handler),
 			getActiveTools: () => this.activeTools,
 			setActiveTools: (names: string[]) => (this.activeTools = names),
 			getAllTools: () => [{ name: "docs_search", annotations: { readOnlyHint: true } }, { name: "docs_update" }],
-		} as any);
+			events: createEventBus(),
+		};
+		extensions.forEach((extension) => extension(api as any));
+	}
+
+	/** Runs a slash command. */
+	runCommand(name: string, args: string): Promise<void> {
+		return this.commands.get(name).handler(args, this.ctx);
 	}
 
 	/** Runs pi's `write` tool and returns the text the model gets back. */
@@ -311,6 +322,60 @@ test("accepting for the session writes later changes without a diff", async () =
 	await pi.write(file, "second\n");
 
 	assert.equal(fs.readFileSync(file, "utf8"), "second\n");
+});
+
+/** Without the modes extension there's no auto mode, so the second answer turns off review for the session. */
+test("edit review alone writes later changes without a diff after the second answer", async () => {
+	pi = new MockPi([editReview]);
+	const file = createFile("a.txt", "old\n");
+	const firstWrite = pi.write(file, "first\n");
+	await ide.nextDiff();
+	assert.equal(pi.renderPrompt(80)[3], "  2. Yes, and turn off review for this session (shift+tab)");
+	pi.press(YES_FOR_SESSION);
+	await firstWrite;
+
+	await pi.write(file, "second\n");
+
+	assert.equal(fs.readFileSync(file, "utf8"), "second\n");
+	assert.deepEqual(pi.notifications, [
+		"Edits are applied without review for the rest of this session. /ide-diff on turns review back on.",
+	]);
+});
+
+/** The command turns review off and on without the modes extension. */
+test("/ide-diff turns review off and on in edit review alone", async () => {
+	pi = new MockPi([editReview]);
+	const file = createFile("a.txt", "old\n");
+
+	await pi.runCommand("ide-diff", "off");
+	await pi.write(file, "unreviewed\n");
+	assert.equal(fs.readFileSync(file, "utf8"), "unreviewed\n");
+
+	await pi.runCommand("ide-diff", "on");
+	const writing = pi.write(file, "reviewed\n");
+	(await ide.nextDiff()).accept();
+	await writing;
+
+	assert.deepEqual(pi.notifications, [
+		"Review of edits is off. IDE: no IDE found for this directory",
+		"Review of edits is on. IDE: no IDE found for this directory",
+	]);
+});
+
+/** With the modes extension, the command switches the mode, so the mode and the review can't disagree. */
+test("/ide-diff switches between auto and manual mode", async () => {
+	const file = createFile("a.txt", "old\n");
+
+	await pi.runCommand("ide-diff", "off");
+	assert.deepEqual(pi.startRun(), { edit_mode: "Auto mode is on: edits apply without the user's review." });
+	await pi.write(file, "auto\n");
+	assert.equal(fs.readFileSync(file, "utf8"), "auto\n");
+
+	await pi.runCommand("ide-diff", "on");
+	assert.deepEqual(pi.startRun(), {});
+	const writing = pi.write(file, "manual\n");
+	(await ide.nextDiff()).accept();
+	await writing;
 });
 
 /** "Don't ask again" also accepts the diffs that are already open, with the edits the user made in them. */

@@ -23,7 +23,8 @@
   },
   "pi": {
     "extensions": [
-      "./extension/index.ts"
+      "./extension/edit-review.ts",
+      "./extension/modes.ts"
     ]
   }
 }
