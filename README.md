@@ -14,13 +14,17 @@ Open a new terminal tab after installing. Terminals opened earlier don't have th
 
 ## Use with pi
 
-Run `npm install` in this directory once, then:
+Install the extension from GitHub:
 
 ```
-pi -e path/to/PiJetBrainsDiff
+pi install git:github.com/tconkling/PiJetBrainsDiff
 ```
 
-or add the directory to `extensions` in `~/.pi/agent/settings.json`. `/ide-diff` reports which IDE window is in use; `/ide-diff off` and `/ide-diff on` switch to auto and manual mode.
+This adds the package to `packages` in `~/.pi/agent/settings.json`. If you copy that file to another machine, pi installs the package there the next time it starts. `pi update --extensions` updates it.
+
+To work on the extension, use a local checkout instead. Run `npm install` in it once, then start pi with `pi -e path/to/PiJetBrainsDiff` or add the directory to `extensions` in `~/.pi/agent/settings.json`.
+
+`/ide-diff` reports which IDE window is in use; `/ide-diff off` and `/ide-diff on` switch to auto and manual mode.
 
 Shift+Tab cycles through three modes, shown in the footer. Each session starts in manual mode.
 
