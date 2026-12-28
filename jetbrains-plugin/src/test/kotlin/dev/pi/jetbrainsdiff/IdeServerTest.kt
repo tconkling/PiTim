@@ -6,8 +6,10 @@ import com.intellij.diff.chains.SimpleDiffRequestChain
 import com.intellij.diff.contents.DocumentContent
 import com.intellij.diff.editor.ChainDiffVirtualFile
 import com.intellij.diff.requests.ContentDiffRequest
+import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.project.ex.ProjectManagerEx
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.fileEditorManagerFixture
 import com.intellij.testFramework.junit5.fixture.projectFixture
@@ -229,6 +231,32 @@ class IdeServerTest {
         val failure = assertThrows<ExecutionException> { TestClient(server, Flavor.PI, authToken = "wrong") }
 
         assertEquals(401, (failure.cause as WebSocketHandshakeException).response.statusCode())
+    }
+
+    /**
+     * Closing a project disposes its server inside a write action. A server that held its lock while waiting for that
+     * write action to end would deadlock the IDE.
+     */
+    @Test
+    fun `a starting server doesn't hold its lock while it waits for a write action`() {
+        val starting = IdeServer(project)
+        try {
+            val started = runInEdtAndGet {
+                runWriteAction {
+                    val started = CompletableFuture.runAsync { starting.start() }
+                    // Reading the port takes the server's lock.
+                    CompletableFuture.runAsync {
+                        waitUntil("the server to open its port") { starting.port(Flavor.PI) > 0 }
+                    }.await()
+                    started
+                }
+            }
+            started.await()
+            // `start` queues adding the selection listener on the UI thread. Let that run before the server is disposed.
+            runInEdtAndWait {}
+        } finally {
+            Disposer.dispose(starting)
+        }
     }
 
     /** An IDE that crashed leaves its lock file behind. Lock files of running IDEs stay. */

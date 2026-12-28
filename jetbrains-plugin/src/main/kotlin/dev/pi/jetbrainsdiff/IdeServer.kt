@@ -28,6 +28,9 @@ private val LOG = logger<IdeServer>()
 class IdeServer(val project: Project) : Disposable {
     private val endpoints = HashMap<Flavor, Endpoint>()
 
+    // Held for all of `start`. `dispose` must not take it.
+    private val startLock = Any()
+
     @Volatile
     private var started = false
 
@@ -46,28 +49,35 @@ class IdeServer(val project: Project) : Disposable {
 
     fun endpoint(flavor: Flavor): Endpoint? = synchronized(this) { endpoints[flavor] }
 
-    @Synchronized
-    fun start() {
-        if (started || disposed || project.isDisposed) return
-        started = true
-        for (flavor in Flavor.entries) {
-            if (flavor == Flavor.CLAUDE && claudePluginEnabled()) {
-                LOG.warn("ide server: the Claude Code plugin is enabled, so it serves Claude Code for ${project.name}")
-                notifyClaudePluginEnabled()
-                continue
+    /**
+     * Opens the servers and writes their lock files. Returns once the lock files exist, even if another thread started
+     * the servers.
+     */
+    fun start() = synchronized(startLock) {
+        synchronized(this) {
+            if (started || disposed || project.isDisposed) return
+            started = true
+            for (flavor in Flavor.entries) {
+                if (flavor == Flavor.CLAUDE && claudePluginEnabled()) {
+                    LOG.warn("ide server: the Claude Code plugin is enabled, so it serves Claude Code for ${project.name}")
+                    notifyClaudePluginEnabled()
+                    continue
+                }
+                try {
+                    endpoints[flavor] = Endpoint(flavor, this)
+                } catch (e: IOException) {
+                    LOG.warn("ide server: cannot open a local port for ${flavor.label}", e)
+                }
             }
-            try {
-                endpoints[flavor] = Endpoint(flavor, this)
-            } catch (e: IOException) {
-                LOG.warn("ide server: cannot open a local port for ${flavor.label}", e)
-            }
+            project.messageBus.connect(this).subscribe(ModuleRootListener.TOPIC, object : ModuleRootListener {
+                override fun rootsChanged(event: ModuleRootEvent) = writeLockFiles()
+            })
+            selection.start()
+            LOG.info("ide server: ${endpoints.entries.joinToString { "${it.key.label} on port ${it.value.port}" }} for ${project.name}")
         }
+        // Waits for a read action. `dispose` runs in a write action and synchronizes on `this`, so holding that lock
+        // here would deadlock.
         writeLockFiles()
-        project.messageBus.connect(this).subscribe(ModuleRootListener.TOPIC, object : ModuleRootListener {
-            override fun rootsChanged(event: ModuleRootEvent) = writeLockFiles()
-        })
-        selection.start()
-        LOG.info("ide server: ${endpoints.entries.joinToString { "${it.key.label} on port ${it.value.port}" }} for ${project.name}")
     }
 
     /**
