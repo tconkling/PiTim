@@ -84,12 +84,12 @@ Supported rules:
 | `Bash(npm test)` | That exact command |
 | `Bash(npm test *)`, `Bash(npm test:*)` | `npm test` alone or with arguments |
 | `Bash(git log * main)` | `*` matches any text |
-| `Read(...)`, `Edit(...)` with a path pattern | `//path` is absolute, `~/path` is in the home directory, and other paths are relative as described in Claude Code's documentation. `Edit` rules also cover `write`. A `Read` deny rule also blocks edits to the file. |
+| `Read(...)`, `Edit(...)` with a path pattern | `//path` is absolute, `~/path` is in the home directory, and other paths are relative as described in Claude Code's documentation. `Edit` rules also cover `write`. A `Read` deny rule also blocks edits to the file. These count only as deny and ask rules, because reads never ask and allow rules don't skip the review of edits. |
 | `mcp__server__tool`, `mcp__server__*`, `mcp__server` | One MCP tool, or every tool of a server. Deny and ask rules can also use a wildcard in the server name, such as `mcp__*`. |
 
 Pi replaces every character of an MCP tool name other than letters, digits and `_` with `_`. Rule names are converted the same way before matching, except for `*`.
 
-At startup, the extension warns about deny and ask rules that it can't apply. `Write` rules with a path are among them, because Claude Code ignores them too. That warning says to use `Edit` instead. It ignores unsupported allow rules, which means those calls ask.
+At startup, the extension warns about deny and ask rules that it can't apply. `Write` rules with a path are among them, because Claude Code ignores them too. That warning says to use `Edit` instead. Path patterns that start with `!` are also among them. Without the exception that such a rule makes, the other rules only get stricter. It ignores unsupported allow rules, which means those calls ask.
 
 Matching shell commands:
 
@@ -144,7 +144,7 @@ Nothing calls this code until stage 3.
 - [x] Settle the differences from Claude Code's rules with the user, and update the design.
 - [x] Split command lines into parts, based on the parser in `read-only-bash.ts`. Report which commands can't be split safely. Review the existing read-only list again as part of this step.
 - [x] Parse and match `Bash` rules.
-- [ ] Parse and match path and MCP rules.
+- [x] Parse and match path and MCP rules.
 - [ ] Add the decision function, with a test for each line of the decision order and each detail under it.
 - [ ] Load rules from the settings files, including trust, worktrees, reloading and files that can't be parsed.
 
