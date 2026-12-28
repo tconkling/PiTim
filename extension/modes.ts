@@ -1,10 +1,26 @@
-import { type ExtensionAPI, type ExtensionContext, getMarkdownTheme, type ThemeAppearance } from "@earendil-works/pi-coding-agent";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+	CONFIG_DIR_NAME,
+	type ExtensionAPI,
+	type ExtensionContext,
+	getAgentDir,
+	getMarkdownTheme,
+	type ThemeAppearance,
+} from "@earendil-works/pi-coding-agent";
 import { type Color, Markdown, replaceControlCharacters, rgbColor } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { REVIEW_NEEDED_EVENT, type ReviewNeededEvent, SET_REVIEW_EVENT, type SetReviewEvent } from "./events.ts";
-import { EXIT_PLAN_TOOL, type Mode } from "./permissions.ts";
+import {
+	REVIEW_NEEDED_EVENT,
+	REVIEW_RUNNING_EVENT,
+	type ReviewNeededEvent,
+	type ReviewRunningEvent,
+	SET_REVIEW_EVENT,
+	type SetReviewEvent,
+} from "./events.ts";
+import { type AskCause, decide, type Decision, EXIT_PLAN_TOOL, isEdit, type Mode, type ToolCall } from "./permissions.ts";
 import { askInPi, CYCLE_KEY, type Question } from "./prompt.ts";
-import { isReadOnlyCommand } from "./read-only-bash.ts";
+import { RuleFiles } from "./rule-files.ts";
 
 const MODE_STATUS_KEY = "ide-diff-mode";
 
@@ -13,7 +29,7 @@ const MODES: Mode[] = ["auto", "manual", "plan"];
 
 const MODE_LABELS: Record<Mode, string> = {
 	auto: "⏵⏵ auto: edits apply without review",
-	manual: "◆ manual: review edits in the IDE",
+	manual: "◆ manual: edits and commands ask first",
 	plan: "⏸ plan: read-only",
 };
 
@@ -55,10 +71,25 @@ const PLAN_QUESTION: Question<PlanAnswer> = {
 	cancelAnswer: { mode: "plan" },
 };
 
-/** Returns the question whether plan mode may run a call that isn't known to be read-only. `call` is shown in full. */
-function getPlanModeCallQuestion(call: string): Question<"yes" | "no"> {
+/** The titles of the question whether a call may run, if the mode isn't the reason for it. */
+const CALL_TITLES: Record<Exclude<AskCause, "mode">, string> = {
+	rule: "Allow this call? One of your permission rules asks about it.",
+	"protected-file": "Allow this edit? The file controls what pi may do.",
+	"unknown-command": "Allow this command? It can't be checked against your deny and ask rules.",
+};
+
+/** Returns the title of the question whether a call may run. */
+function getCallTitle(cause: AskCause, mode: Mode): string {
+	if (cause !== "mode") {
+		return CALL_TITLES[cause];
+	}
+	return mode === "plan" ? "Plan mode: allow this call? It may not be read-only." : "Allow this call?";
+}
+
+/** Returns the question whether a call may run. `call` is shown in full. */
+function getCallQuestion(title: string, call: string): Question<"yes" | "no"> {
 	return {
-		title: "Plan mode: allow this call? It may not be read-only.",
+		title,
 		// Terminal control characters could hide part of the call.
 		detail: call.split("\n").map(replaceControlCharacters).join("\n"),
 		answers: [
@@ -72,6 +103,33 @@ function getPlanModeCallQuestion(call: string): Question<"yes" | "no"> {
 
 export default function (pi: ExtensionAPI) {
 	let mode: Mode = "manual";
+	// These are set when the session starts.
+	let cwd: string;
+	let ruleFiles: RuleFiles;
+	// The files and directories that edits need the user's answer for in every mode.
+	let protectedPaths: string[];
+	let shownWarnings = "";
+
+	function decideCall(call: ToolCall): Decision {
+		return decide(call, { mode, rules: ruleFiles.load().rules, cwd, protectedPaths });
+	}
+
+	/** Shows the problems in the settings files, once until they change. */
+	function showWarnings(ctx: ExtensionContext): void {
+		const warnings = ruleFiles.load().warnings.join("\n");
+		if (warnings !== shownWarnings) {
+			shownWarnings = warnings;
+			if (warnings !== "") {
+				ctx.ui.notify(warnings, "warning");
+			}
+		}
+	}
+
+	function isEditReviewRunning(): boolean {
+		const event: ReviewRunningEvent = { isRunning: false };
+		pi.events.emit(REVIEW_RUNNING_EVENT, event);
+		return event.isRunning;
+	}
 
 	function setMode(next: Mode, ctx: ExtensionContext): void {
 		mode = next;
@@ -128,7 +186,20 @@ export default function (pi: ExtensionAPI) {
 		handler: (ctx) => setMode(MODES[(MODES.indexOf(mode) + 1) % MODES.length], ctx),
 	});
 
-	pi.on("session_start", (_event, ctx) => setMode(mode, ctx));
+	pi.on("session_start", (_event, ctx) => {
+		cwd = ctx.cwd;
+		ruleFiles = new RuleFiles(cwd);
+		protectedPaths = [
+			...ruleFiles.paths,
+			ruleFiles.trustFile,
+			path.join(getAgentDir(), "settings.json"),
+			path.join(cwd, CONFIG_DIR_NAME, "settings.json"),
+			// This extension's own code.
+			path.dirname(fileURLToPath(import.meta.url)),
+		];
+		setMode(mode, ctx);
+		showWarnings(ctx);
+	});
 
 	// Pi sends the model only the difference when this section appears or disappears.
 	pi.on("before_agent_start", (event) => {
@@ -142,39 +213,44 @@ export default function (pi: ExtensionAPI) {
 
 	// Checked per call, so that switching to plan mode also stops a running turn from making changes.
 	pi.on("tool_call", async (event, ctx) => {
-		if (mode !== "plan") {
-			return;
-		}
+		showWarnings(ctx);
 		const { toolName } = event;
-		if (toolName === "edit" || toolName === "write") {
-			return { block: true, reason: "Plan mode is active, so files can't be changed. Put the change in your plan instead." };
-		}
-		// Codemode scripts change things only through other tools, and each of those calls comes through here.
-		if (["read", "grep", "find", "ls", "codemode", EXIT_PLAN_TOOL].includes(toolName)) {
+		const input = event.input as Record<string, unknown>;
+		const hasReadOnlyHint = pi.getAllTools().find((tool) => tool.name === toolName)?.annotations?.readOnlyHint === true;
+		const decision = decideCall({ toolName, input, hasReadOnlyHint });
+		if (decision.kind === "allow") {
 			return;
 		}
-		if (toolName === "bash" && isReadOnlyCommand(String(event.input.command))) {
+		if (decision.kind === "deny") {
+			return { block: true, reason: decision.reason };
+		}
+		if (ctx.mode !== "tui") {
+			// Nobody can answer. Manual mode is the default, so its questions don't stop a run without a terminal UI.
+			const isBlocked = decision.cause !== "mode" || mode === "plan";
+			return isBlocked ? { block: true, reason: "This call needs the user's approval, and pi has no terminal UI to ask in." } : undefined;
+		}
+		if (isEdit(event) && isEditReviewRunning()) {
+			// Edit review shows the diff and asks.
 			return;
 		}
-		if (pi.getAllTools().find((tool) => tool.name === toolName)?.annotations?.readOnlyHint) {
-			return;
-		}
-		const call = toolName === "bash" ? String(event.input.command) : `${toolName} ${JSON.stringify(event.input)}`;
+		const call = toolName === "bash" ? String(input.command) : `${toolName} ${JSON.stringify(input)}`;
 		const dismiss = ctx.signal ?? new AbortController().signal;
 		// Rejecting one call aborts the turn while the calls proposed with it still come through here.
-		const answer = dismiss.aborted ? undefined : await askInPi(ctx, getPlanModeCallQuestion(call), dismiss);
+		const answer = dismiss.aborted ? undefined : await askInPi(ctx, getCallQuestion(getCallTitle(decision.cause, mode), call), dismiss);
 		if (answer === undefined) {
 			return { block: true, reason: "Operation aborted" };
 		}
 		if (answer === "no") {
 			ctx.abort();
-			return { block: true, reason: "The user rejected this call and will tell you what to do differently. Plan mode is still active." };
+			const planNote = mode === "plan" ? " Plan mode is still active." : "";
+			return { block: true, reason: `The user rejected this call and will tell you what to do differently.${planNote}` };
 		}
 	});
 
 	pi.events.on(REVIEW_NEEDED_EVENT, (data) => {
-		// An edit that was already running when the user switched to plan mode is reviewed too.
-		(data as ReviewNeededEvent).isNeeded = mode !== "auto";
+		const event = data as ReviewNeededEvent;
+		// Plan mode denies edits, but one that was already running when the user switched to it is reviewed.
+		event.isNeeded = decideCall({ toolName: "edit", input: { path: event.filePath }, hasReadOnlyHint: false }).kind !== "allow";
 	});
 
 	pi.events.on(SET_REVIEW_EVENT, (data) => {

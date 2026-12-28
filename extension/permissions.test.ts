@@ -3,8 +3,10 @@ import { test } from "node:test";
 import { decide, type Decision, type Mode, parseRule, type PermissionRule } from "./permissions.ts";
 
 const ALLOW: Decision = { kind: "allow" };
-const ASK: Decision = { kind: "ask", isRequired: false };
-const ASK_REQUIRED: Decision = { kind: "ask", isRequired: true };
+const ASK: Decision = { kind: "ask", cause: "mode" };
+const ASK_BY_RULE: Decision = { kind: "ask", cause: "rule" };
+const ASK_PROTECTED: Decision = { kind: "ask", cause: "protected-file" };
+const ASK_UNKNOWN: Decision = { kind: "ask", cause: "unknown-command" };
 const DENY_PLAN_EDIT: Decision = {
 	kind: "deny",
 	reason: "Plan mode is active, so files can't be changed. Put the change in your plan instead.",
@@ -82,23 +84,23 @@ test("a deny rule blocks a call in every mode, whatever the other rules say", ()
 /** Changing these files would change what is allowed, so auto mode asks too. */
 test("editing a file that controls permissions asks in auto mode", () => {
 	for (const path of [".claude/settings.json", "/extension/modes.ts"]) {
-		assertDecisions(["edit", { path }], {}, { plan: DENY_PLAN_EDIT, auto: ASK_REQUIRED, manual: ASK_REQUIRED });
+		assertDecisions(["edit", { path }], {}, { plan: DENY_PLAN_EDIT, auto: ASK_PROTECTED, manual: ASK_PROTECTED });
 	}
 	assertDecisions(["read", { path: ".claude/settings.json" }], {}, { plan: ALLOW, auto: ALLOW, manual: ALLOW });
 });
 
 test("an ask rule asks in every mode, except that plan mode still blocks edits", () => {
-	const asked = { plan: ASK_REQUIRED, auto: ASK_REQUIRED, manual: ASK_REQUIRED };
+	const asked = { plan: ASK_BY_RULE, auto: ASK_BY_RULE, manual: ASK_BY_RULE };
 	assertDecisions(TEST_COMMAND, { ask: ["Bash(npm *)"], allow: ["Bash"] }, asked);
 	assertDecisions(["bash", { command: "git status" }], { ask: ["Bash(git *)"] }, asked);
 	assertDecisions(["read", { path: ".env" }], { ask: ["Read(.env)"] }, asked);
-	assertDecisions(EDIT, { ask: ["Edit"] }, { plan: DENY_PLAN_EDIT, auto: ASK_REQUIRED, manual: ASK_REQUIRED });
+	assertDecisions(EDIT, { ask: ["Edit"] }, { plan: DENY_PLAN_EDIT, auto: ASK_BY_RULE, manual: ASK_BY_RULE });
 });
 
 /** The command a deny or ask rule is about could be in the part that can't be seen. */
 test("a command that can't be split asks in every mode if there's a deny or ask rule for commands", () => {
 	const call: [string, Record<string, unknown>] = ["bash", { command: "echo $(date)" }];
-	const asked = { plan: ASK_REQUIRED, auto: ASK_REQUIRED, manual: ASK_REQUIRED };
+	const asked = { plan: ASK_UNKNOWN, auto: ASK_UNKNOWN, manual: ASK_UNKNOWN };
 	assertDecisions(call, { deny: ["Bash(rm *)"] }, asked);
 	assertDecisions(call, { ask: ["Bash(rm *)"] }, asked);
 	assertDecisions(call, { deny: ["Edit(a)"] }, { plan: ASK, auto: ALLOW, manual: ASK });

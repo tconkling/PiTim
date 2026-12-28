@@ -10,6 +10,7 @@ import { CTRL_O, MockPi, SHIFT_TAB, waitUntil } from "./mock-pi.ts";
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-diff-test-"));
 process.env.HOME = home;
 delete process.env.PI_IDE_PORT;
+delete process.env.PI_CODING_AGENT_DIR;
 const { default: editReview } = await import("./edit-review.ts");
 const { default: modes } = await import("./modes.ts");
 
@@ -246,6 +247,32 @@ test("accepting for the session accepts the other open diffs", async () => {
 
 	assert.equal(fs.readFileSync(first, "utf8"), "first edited\n");
 	assert.equal(fs.readFileSync(second, "utf8"), "second proposal\n");
+});
+
+/** The diff is the only question about an edit, so the check before the edit runs doesn't ask too. */
+test("an edit in manual mode runs without a question before its diff", async () => {
+	assert.equal(await pi.allows("edit", { path: path.join(project, "a.txt") }), true);
+});
+
+/** These files control what auto mode may do, so they're reviewed in it. */
+test("accepting for the session doesn't accept the open diff of a protected file", async () => {
+	const settings = path.join(home, ".pi", "agent", "settings.json");
+	const homeIde = await MockIde.start(LOCK_DIR, home);
+	try {
+		const protectedWrite = pi.write(settings, "proposed\n");
+		const protectedDiff = await homeIde.nextDiff();
+		const otherWrite = pi.write(createFile("a.txt", "old\n"), "new\n");
+		await ide.nextDiff();
+		pi.press(YES_FOR_SESSION);
+		await otherWrite;
+		assert.equal(fs.existsSync(settings), false);
+
+		protectedDiff.accept();
+		await protectedWrite;
+		assert.equal(fs.readFileSync(settings, "utf8"), "proposed\n");
+	} finally {
+		homeIde.stop();
+	}
 });
 
 /** As in Claude Code, shift+tab in the prompt accepts the change and the ones after it. */

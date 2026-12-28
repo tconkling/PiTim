@@ -10,7 +10,7 @@ export const ESC = "\x1b";
 export const SHIFT_TAB = "\x1b[Z";
 const KEYBINDINGS: Record<string, string> = { "app.tools.expand": CTRL_O, "tui.select.confirm": ENTER, "tui.select.cancel": ESC };
 
-/** pi with the given extensions loaded, and a user who can press keys in their prompts. */
+/** pi with the given extensions loaded and a session started, and a user who can press keys in their prompts. */
 export class MockPi {
 	turnAborted = false;
 	toolsExpanded = false;
@@ -61,6 +61,7 @@ export class MockPi {
 			events: createEventBus(),
 		};
 		extensions.forEach((extension) => extension(api as any));
+		this.handlers.get("session_start")?.({}, this.ctx);
 	}
 
 	/** Runs a slash command. */

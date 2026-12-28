@@ -1,12 +1,98 @@
 import assert from "node:assert/strict";
-import { beforeEach, test } from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, beforeEach, test } from "node:test";
 import { ENTER, ESC, MockPi, SHIFT_TAB } from "./mock-pi.ts";
 import modes from "./modes.ts";
 
+const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-modes-test-"));
+delete process.env.PI_CODING_AGENT_DIR;
+let home: string;
 let pi: MockPi;
 
 beforeEach(() => {
+	home = fs.mkdtempSync(path.join(testDir, "home-"));
+	process.env.HOME = home;
 	pi = new MockPi([modes]);
+});
+after(() => fs.rmSync(testDir, { recursive: true, force: true }));
+
+/** Saves permission rules in the user's settings and returns the path of the file. */
+function writeRules(permissions: object): string {
+	const filePath = path.join(home, ".claude", "settings.json");
+	fs.mkdirSync(path.dirname(filePath), { recursive: true });
+	fs.writeFileSync(filePath, JSON.stringify({ permissions }));
+	return filePath;
+}
+
+/** Read-only calls and calls that a rule allows run without a question. Others wait for the user. */
+test("manual mode asks about calls that aren't read-only or allowed", async () => {
+	writeRules({ allow: ["Bash(npm test *)"] });
+	assert.equal(await pi.allows("bash", { command: "git status" }), true);
+	assert.equal(await pi.allows("bash", { command: "npm test -- a" }), true);
+
+	const running = pi.allows("bash", { command: "npm install" });
+	assert.equal(await pi.nextQuestion(), "Allow this call?");
+	pi.press("1");
+	assert.equal(await running, true);
+
+	const rejected = pi.allows("docs_update");
+	await pi.nextQuestion();
+	pi.press("2");
+	assert.equal(await rejected, false);
+	assert.equal(pi.turnAborted, true);
+});
+
+/** Without edit review nothing else would ask about an edit. */
+test("manual mode asks about edits if edit review isn't running", async () => {
+	const running = pi.allows("edit", { path: "a.txt" });
+	assert.equal(await pi.nextQuestion(), "Allow this call?");
+	assert.equal(pi.renderPrompt(80)[1], 'edit {"path":"a.txt"}');
+	pi.press("1");
+	assert.equal(await running, true);
+});
+
+/** Auto mode runs everything else, so these are the calls that still need the user. */
+test("rules and protected files count in auto mode", async () => {
+	pi.pressShiftTab();
+	pi.pressShiftTab();
+	writeRules({ ask: ["Bash(git push *)"], deny: ["Bash(rm *)"] });
+	assert.equal(await pi.allows("bash", { command: "npm install" }), true);
+	assert.equal(await pi.allows("bash", { command: "ls && rm a" }), false);
+
+	const questions: [string, object, string][] = [
+		["bash", { command: "git push" }, "Allow this call? One of your permission rules asks about it."],
+		["bash", { command: "echo $(date)" }, "Allow this command? It can't be checked against your deny and ask rules."],
+		["edit", { path: ".claude/settings.json" }, "Allow this edit? The file controls what pi may do."],
+		["write", { path: "~/.pi/agent/settings.json" }, "Allow this edit? The file controls what pi may do."],
+		["write", { path: path.join(import.meta.dirname, "modes.ts") }, "Allow this edit? The file controls what pi may do."],
+	];
+	for (const [toolName, input, title] of questions) {
+		const running = pi.allows(toolName, input);
+		assert.equal(await pi.nextQuestion(), title);
+		pi.press("1");
+		assert.equal(await running, true);
+	}
+});
+
+/** `pi -p` can't ask. It runs what the mode would ask about, as pi does by itself, but not what the user's rules ask about. */
+test("without a terminal UI only rules and protected files block calls", async () => {
+	pi.removeTerminal();
+	writeRules({ ask: ["Bash(git push *)"] });
+	assert.equal(await pi.allows("bash", { command: "npm install" }), true);
+	assert.equal(await pi.allows("edit", { path: "a.txt" }), true);
+	assert.equal(await pi.allows("bash", { command: "git push" }), false);
+	assert.equal(await pi.allows("edit", { path: ".claude/settings.json" }), false);
+});
+
+/** The user has to learn about a rule without effect, but not again for each call. */
+test("problems in the settings files are shown once", async () => {
+	const file = writeRules({ deny: ["Write(a)"] });
+	pi = new MockPi([modes]);
+	await pi.allows("read");
+	await pi.allows("read");
+	assert.deepEqual(pi.notifications, [`The deny rule Write(a) in ${file} has no effect in pi: use Edit(a) instead.`]);
 });
 
 /** The model can't see the footer, so the system prompt says when plan or auto mode is on. */

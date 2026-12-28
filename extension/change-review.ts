@@ -154,7 +154,8 @@ export function getReviewNote(outcome: WriteOutcome): string | undefined {
 
 /** Returns the functions that review the changes of one session's `edit` and `write` calls. */
 export function createChangeReviewer(host: ReviewHost) {
-	// Accepts each diff that is waiting for the user, as if they had answered "yes" in its prompt.
+	// Accepts each diff that is waiting for the user, as if they had answered "yes" in its prompt, unless it still needs
+	// review. Some files need it even in auto mode.
 	const acceptOpenDiffs = new Set<() => void>();
 	// Settles when the latest `edit` or `write` call finishes.
 	let lastCall: Promise<void> = Promise.resolve();
@@ -218,6 +219,11 @@ export function createChangeReviewer(host: ReviewHost) {
 	async function reviewInPi(filePath: string, signal: AbortSignal | undefined, ctx: ExtensionContext, previousCall: Promise<void>): Promise<void> {
 		const dismiss = new AbortController();
 		const dismissPrompt = () => dismiss.abort();
+		const acceptDiff = () => {
+			if (!host.isReviewNeeded(filePath)) {
+				dismissPrompt();
+			}
+		};
 		try {
 			await previousCall;
 			if (signal?.aborted) {
@@ -226,7 +232,7 @@ export function createChangeReviewer(host: ReviewHost) {
 			// The answer to an earlier change may have turned off review.
 			if (host.isReviewNeeded(filePath)) {
 				signal?.addEventListener("abort", dismissPrompt, { once: true });
-				acceptOpenDiffs.add(dismissPrompt);
+				acceptOpenDiffs.add(acceptDiff);
 				const choice = await host.askUser(ctx, filePath, undefined, dismiss.signal);
 				if (signal?.aborted) {
 					throw new Error("Operation aborted");
@@ -236,7 +242,7 @@ export function createChangeReviewer(host: ReviewHost) {
 			}
 		} finally {
 			signal?.removeEventListener("abort", dismissPrompt);
-			acceptOpenDiffs.delete(dismissPrompt);
+			acceptOpenDiffs.delete(acceptDiff);
 		}
 	}
 
@@ -308,11 +314,16 @@ export function createChangeReviewer(host: ReviewHost) {
 				const dismiss = new AbortController();
 				const onAbort = () => dismiss.abort();
 				let acceptDiff!: () => void;
-				const acceptedForSession = new Promise<Choice>((resolve) => (acceptDiff = () => resolve("yes")));
+				const acceptedForSession = new Promise<Choice>((resolve) => {
+					acceptDiff = () => {
+						if (!host.isReviewNeeded(filePath)) {
+							resolve("yes");
+						}
+					};
+				});
 				acceptOpenDiffs.add(acceptDiff);
-				if (!host.isReviewNeeded(filePath)) {
-					acceptDiff(); // the user turned off review while this diff was opening
-				}
+				// The user may have turned off review while this diff was opening.
+				acceptDiff();
 				signal?.addEventListener("abort", onAbort, { once: true });
 				let verdict: ReviewVerdict;
 				try {

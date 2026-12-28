@@ -13,7 +13,14 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, Text } from "@earendil-works/pi-tui";
 import { type Choice, createChangeReviewer, getReviewNote, normalizeEol, readContents, type WriteOutcome } from "./change-review.ts";
-import { REVIEW_NEEDED_EVENT, type ReviewNeededEvent, SET_REVIEW_EVENT, type SetReviewEvent } from "./events.ts";
+import {
+	REVIEW_NEEDED_EVENT,
+	REVIEW_RUNNING_EVENT,
+	type ReviewNeededEvent,
+	type ReviewRunningEvent,
+	SET_REVIEW_EVENT,
+	type SetReviewEvent,
+} from "./events.ts";
 import { findIde } from "./ide-client.ts";
 import { askInPi, CYCLE_KEY, type Question } from "./prompt.ts";
 
@@ -75,6 +82,10 @@ export default function (pi: ExtensionAPI) {
 		}
 		return event.isHandled;
 	}
+
+	pi.events.on(REVIEW_RUNNING_EVENT, (data) => {
+		(data as ReviewRunningEvent).isRunning = true;
+	});
 
 	const { runInOrder, makeWriter } = createChangeReviewer({
 		isReviewNeeded,

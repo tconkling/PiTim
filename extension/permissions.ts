@@ -41,10 +41,15 @@ export interface PermissionContext {
 	protectedPaths: readonly string[];
 }
 
+/**
+ * Why a call needs the user's answer. "unknown-command" is a command line that can't be split while there are deny or ask
+ * rules for commands, so one of them could match.
+ */
+export type AskCause = "mode" | "rule" | "protected-file" | "unknown-command";
+
 export type Decision =
 	| { kind: "allow" }
-	// `isRequired` is whether a rule or a protected file requires an answer, rather than the mode.
-	| { kind: "ask"; isRequired: boolean }
+	| { kind: "ask"; cause: AskCause }
 	// `reason` is for the model.
 	| { kind: "deny"; reason: string };
 
@@ -80,7 +85,7 @@ function getBashPatterns(rules: PermissionRule[]): string[] {
 	return rules.filter(({ toolName }) => toolName === "Bash").map(({ pattern }) => pattern ?? EVERY_COMMAND);
 }
 
-function isEdit({ toolName }: ToolCall): boolean {
+export function isEdit({ toolName }: Pick<ToolCall, "toolName">): boolean {
 	return toolName === "edit" || toolName === "write";
 }
 
@@ -139,11 +144,14 @@ export function decide(call: ToolCall, { mode, rules, cwd, protectedPaths }: Per
 		return { kind: "deny", reason: "Plan mode is active, so files can't be changed. Put the change in your plan instead." };
 	}
 	if (isEdit(call) && isInside(protectedPaths, getCallPaths(call, cwd))) {
-		return { kind: "ask", isRequired: true };
+		return { kind: "ask", cause: "protected-file" };
 	}
-	const isDenyUnknown = denyMatches.some(({ isMatch }) => isMatch === undefined);
-	if (isDenyUnknown || rules.ask.some((rule) => matchesCall(rule, call, cwd, ruleNames) !== false)) {
-		return { kind: "ask", isRequired: true };
+	const askMatches = rules.ask.map((rule) => matchesCall(rule, call, cwd, ruleNames));
+	if (askMatches.includes(true)) {
+		return { kind: "ask", cause: "rule" };
+	}
+	if (askMatches.includes(undefined) || denyMatches.some(({ isMatch }) => isMatch === undefined)) {
+		return { kind: "ask", cause: "unknown-command" };
 	}
 
 	if (mode === "auto") {
@@ -151,5 +159,5 @@ export function decide(call: ToolCall, { mode, rules, cwd, protectedPaths }: Per
 	}
 	// Allow rules don't count in plan mode, because one such as `Bash(rm *)` would let it change files.
 	const isAllowed = !isEdit(call) && (isReadOnlyCall(call) || (mode === "manual" && isAllowedByRules(rules.allow, call)));
-	return isAllowed ? { kind: "allow" } : { kind: "ask", isRequired: false };
+	return isAllowed ? { kind: "allow" } : { kind: "ask", cause: "mode" };
 }
