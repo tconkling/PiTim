@@ -91,6 +91,31 @@ test("accepting an edited diff keeps the BOM and CRLF line breaks and reports th
 	assert.ok(result.endsWith("@@ -1,3 +1,3 @@\n-class B\n+class C\n {\n }\n"), result);
 });
 
+/** Lines the user leaves alone or rewords keep their line break. An added line gets the line break of the line before it. */
+test("accepting an edited diff keeps each line's own line break", async () => {
+	const file = createFile("mixed.txt", "a\r\nb\nc\r\nd\n");
+
+	const editing = pi.edit(file, "a", "A");
+	const diff = await ide.nextDiff();
+	diff.contents = "A\nreworded\nc\nadded\nd\n";
+	diff.accept();
+
+	await editing;
+	assert.equal(fs.readFileSync(file, "utf8"), "A\r\nreworded\nc\r\nadded\r\nd\n");
+});
+
+/** The IDE turns a bare CR into LF. That isn't an edit by the user, so the proposal is written unchanged. */
+test("accepting an unedited diff keeps bare CR line breaks and reports no edits", async () => {
+	const file = createFile("cr.txt", "x\ry\r\nz\r\n");
+
+	const writing = pi.write(file, "x\ry\r\nnew\r\n");
+	(await ide.nextDiff()).accept();
+
+	const result = await writing;
+	assert.equal(fs.readFileSync(file, "utf8"), "x\ry\r\nnew\r\n");
+	assert.ok(!result.includes("The user edited your change"), result);
+});
+
 /** An accepted change and a change saved to other lines of the file during the review both reach the disk. */
 test("accepting an edited diff keeps changes saved to other lines during the review", async () => {
 	const file = createFile("a.txt", "one\ntwo\nthree\n");

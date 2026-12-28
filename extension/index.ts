@@ -29,23 +29,34 @@ interface WriteOutcome {
 }
 
 function normalizeEol(text: string): string {
-	return text.replace(/\r\n/g, "\n");
+	return text.replace(/\r\n?/g, "\n");
 }
 
 /**
- * Puts back the BOM and CRLF endings of `proposed` that the IDE's LF-only document dropped from `returned`.
+ * Returns `returned` with the BOM and line breaks of `proposed`, which the IDE's LF-only document dropped. A reworded line
+ * gets the line break of the line it replaces, and an added line gets that of the line before it.
  */
 function restoreEncoding(returned: string, proposed: string): string {
-	const strip = (s: string) => normalizeEol(s.replace(/^\uFEFF/, ""));
-	if (strip(returned) === strip(proposed)) {
-		return proposed;
-	}
-	let result = returned;
-	if (proposed.startsWith("\uFEFF") && !result.startsWith("\uFEFF")) {
-		result = "\uFEFF" + result;
-	}
-	if (proposed.includes("\r\n") && !result.includes("\r\n")) {
-		result = result.replace(/\n/g, "\r\n");
+	const bom = proposed.startsWith("\uFEFF") ? "\uFEFF" : "";
+	const proposedText = proposed.slice(bom.length);
+	const proposedLines = proposedText.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) ?? [];
+	const getLineBreak = (line: string | undefined) => line?.match(/[\r\n]+$/)?.[0];
+
+	let result = bom;
+	let lineBreak = getLineBreak(proposedLines[0]) ?? "\n";
+	let nextLine = 0;
+	for (const change of diffLines(normalizeEol(proposedText), returned)) {
+		if (change.added) {
+			result += change.value.replace(/\n/g, lineBreak);
+			continue;
+		}
+		const lines = proposedLines.slice(nextLine, nextLine + change.count);
+		nextLine += change.count;
+		// The last line of a file may have no line break.
+		lineBreak = getLineBreak(lines.at(-1)) ?? lineBreak;
+		if (!change.removed) {
+			result += lines.join("");
+		}
 	}
 	return result;
 }
@@ -190,7 +201,7 @@ export default function (pi: ExtensionAPI) {
 			const tabName = `[pi] ${path.basename(filePath)} (${toolCallId.slice(-4)})`;
 			ctx.ui.setStatus(STATUS_KEY, `awaiting review in ${ide.ideName}: ${path.basename(filePath)}`);
 			try {
-				// IntelliJ documents hold LF text only; restoreEncoding puts the BOM and CRLF back on accept.
+				// IntelliJ documents hold LF text only; `restoreEncoding` puts the BOM and line breaks back on accept.
 				const shown = normalizeEol(content.replace(/^\uFEFF/, ""));
 				let review: IdeReview;
 				try {

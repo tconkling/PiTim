@@ -73,7 +73,8 @@ export class MockIde {
 				case "openDiff":
 					this.showDiff({
 						tabName,
-						contents: params.arguments.new_file_contents,
+						// IntelliJ documents hold LF line breaks only.
+						contents: params.arguments.new_file_contents.replace(/\r\n?/g, "\n"),
 						accept() {
 							sendTexts("FILE_SAVED", this.contents);
 						},

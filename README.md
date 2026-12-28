@@ -53,7 +53,7 @@ The IDE plugin runs an MCP server over WebSocket, the protocol of the Claude Cod
   - accept: `content: [{ text: "FILE_SAVED" }, { text: <final contents> }]`
   - reject or tab closed: `content: [{ text: "DIFF_REJECTED" }]`
 
-  The plugin never writes the file. `new_file_contents` must use LF line breaks and carry no BOM: an IntelliJ document refuses `\r` ("Wrong line separators"). The extension restores the file's BOM and CRLF endings when it writes.
+  The plugin never writes the file. `new_file_contents` must use LF line breaks and carry no BOM: an IntelliJ document refuses `\r` ("Wrong line separators"). The extension restores the file's BOM and each line's own line break when it writes.
 - **`close_tab`** `{ tab_name }` closes a diff, or an open file given its path.
 - **`resolve_diff`** `{ tab_name, verdict }` accepts or rejects a diff as its buttons do. Only pi's server has it.
 - **`openFile`, `open_files`, `get_all_opened_file_paths`, `reformat_file`, `getDiagnostics`** work as in the Claude Code plugin, except that opening a file never takes focus, even with `makeFrontmost`.
