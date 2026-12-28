@@ -72,9 +72,9 @@ The rules use [Claude Code's permission syntax](https://code.claude.com/docs/en/
 
 - `~/.claude/settings.json`
 - `.claude/settings.json` in the directory pi was started in, without looking in parent directories, as in Claude Code
-- `.claude/settings.local.json` at the root of the git repository; in a git worktree, that's the root of the main checkout
+- `.claude/settings.local.json` at the root of the git repository; in a git worktree, that's the root of the main checkout. Outside a repository, on Windows, or if the root is the home directory, it's the directory pi was started in.
 
-The files are read again when they change, so a rule saved in Claude Code applies in pi right away. Allow rules from a repository's `.claude/settings.json` count only if the user trusted that repository in Claude Code: `projects["<root of the main checkout>"].hasTrustDialogAccepted` is `true` in `~/.claude.json`. The same goes for `.claude/settings.local.json` if git tracks it or if `.claude` is a symlink. Otherwise that file is the user's own, and its allow rules count. A repository's deny and ask rules always count. Pi's own project trust doesn't help here, because `ctx.isProjectTrusted()` returns true by default for a repository without `.pi` resources or `.agents/skills`. If a file can't be parsed, the user gets a warning and no allow rules from it apply.
+The files are read again when they change, so a rule saved in Claude Code applies in pi right away. Allow rules from a repository's `.claude/settings.json` count only if the user trusted that repository in Claude Code: `projects["<root of the main checkout>"].hasTrustDialogAccepted` is `true` in `~/.claude.json`. The same goes for `.claude/settings.local.json` if git tracks it or if `.claude` is a symlink. Otherwise that file is the user's own, and its allow rules count. A repository's deny and ask rules always count. Pi's own project trust doesn't help here, because `ctx.isProjectTrusted()` returns true by default for a repository without `.pi` resources or `.agents/skills`. If a file can't be parsed, the user gets a warning and no rules from it apply.
 
 Supported rules:
 
@@ -146,7 +146,7 @@ Nothing calls this code until stage 3.
 - [x] Parse and match `Bash` rules.
 - [x] Parse and match path and MCP rules.
 - [x] Add the decision function, with a test for each line of the decision order and each detail under it.
-- [ ] Load rules from the settings files, including trust, worktrees, reloading and files that can't be parsed.
+- [x] Load rules from the settings files, including trust, worktrees, reloading and files that can't be parsed.
 
 ### Stage 3: apply the rules
 
