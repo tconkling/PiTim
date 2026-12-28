@@ -126,6 +126,31 @@ test("the rules to save cover a subcommand, or else the exact command", () => {
 	}
 });
 
+/** A wildcard after a subcommand that runs its arguments would allow every program. */
+test("the rule to save for a subcommand that runs a program is the exact command", () => {
+	const lines = [
+		"brew ruby a.rb",
+		"brew sh a",
+		"docker compose exec web ls",
+		"docker compose run web ls",
+		"docker container exec web ls",
+		"docker run a ls",
+		"dotnet tool run a",
+		"git bisect run ls",
+		"git difftool -x ls",
+		"git filter-branch --tree-filter ls",
+		"git submodule foreach ls",
+		"go run ./a",
+		"npm explore a -- ls",
+		"pnpm dlx a",
+		"yarn node a.js",
+		"yarn workspace a exec ls",
+	];
+	for (const line of lines) {
+		assert.deepEqual(getPatternsToSave([], line), [line]);
+	}
+});
+
 /** Parts that already run without a question need no rule, and neither does a repeated one. */
 test("only the commands that need approval get a rule", () => {
 	assert.deepEqual(getPatternsToSave(["npm test *"], "cd a && npm test && npm install && make && npm install b"), ["npm install *", "make"]);

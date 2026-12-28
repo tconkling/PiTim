@@ -31,7 +31,21 @@ const SUBCOMMANDS: Record<string, string[]> = {
 };
 
 /** Subcommands that run any program, so a wildcard after them would allow everything. */
-const EXEC_SUBCOMMANDS = new Set(["dlx", "exec", "x"]);
+const EXEC_SUBCOMMANDS = new Set([
+	"bisect",
+	"difftool",
+	"dlx",
+	"exec",
+	"explore",
+	"filter-branch",
+	"foreach",
+	"node",
+	"ruby",
+	"run",
+	"sh",
+	"workspace",
+	"x",
+]);
 
 /** The most rules that one answer saves. More are hard to check at a glance. */
 const MAX_SAVED_RULES = 5;
@@ -126,11 +140,12 @@ function getPatternToSave({ text, words, wordOffsets }: ShellCommand): string {
 	const [program, subcommand, nested] = words.slice(start);
 	const isName = (word: string | undefined) => word !== undefined && /^[a-z][\w:.-]*$/i.test(word);
 	const withNested = Object.hasOwn(SUBCOMMANDS, program) ? SUBCOMMANDS[program] : undefined;
-	if (withNested === undefined || !isName(subcommand) || EXEC_SUBCOMMANDS.has(subcommand)) {
+	if (withNested === undefined || !isName(subcommand)) {
 		return text.slice(wordOffsets[start]);
 	}
 	const needsNested = withNested.includes(subcommand) || withNested.includes("*");
-	if (needsNested && !isName(nested)) {
+	const lastWord = needsNested ? nested : subcommand;
+	if (!isName(lastWord) || EXEC_SUBCOMMANDS.has(lastWord)) {
 		return text.slice(wordOffsets[start]);
 	}
 	const end = wordOffsets[start + (needsNested ? 3 : 2)];
