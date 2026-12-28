@@ -14,7 +14,6 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.runReadActionBlocking
-import com.intellij.openapi.command.undo.UndoUtil
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.fileEditor.FileDocumentManager
@@ -211,7 +210,6 @@ class DiffReviews(private val project: Project) : Disposable {
         val factory = DiffContentFactory.getInstance()
         val left = if (file != null) factory.create(project, oldText, file) else factory.create(project, "", fileType)
         val right = factory.createEditable(project, StringUtil.convertLineSeparators(contents), fileType)
-        UndoUtil.disableUndoFor(right.document)
 
         val request = SimpleDiffRequest(
             review.tabName,

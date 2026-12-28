@@ -8,6 +8,9 @@ import com.intellij.diff.editor.ChainDiffVirtualFile
 import com.intellij.diff.requests.ContentDiffRequest
 import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.command.undo.UndoManager
+import com.intellij.openapi.editor.EditorFactory
+import com.intellij.openapi.fileEditor.impl.text.TextEditorProvider
 import com.intellij.openapi.project.ex.ProjectManagerEx
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.junit5.TestApplication
@@ -75,6 +78,23 @@ class IdeServerTest {
 
         assertEquals(listOf("FILE_SAVED", "typed in the IDE\n$proposal"), verdict.await())
         assertEquals(emptyList(), openTabs())
+    }
+
+    /** The user can undo what they typed in the proposal. */
+    @Test
+    fun `an edit to the proposal can be undone`() {
+        pi.openDiff(createFile("undone.txt", "old\n"), "proposed\n", "tab")
+        val rightSide = (waitForDiff("tab").contents[1] as DocumentContent).document
+
+        runInEdtAndWait {
+            WriteCommandAction.runWriteCommandAction(project) { rightSide.insertString(0, "typed in the IDE\n") }
+            val editor = EditorFactory.getInstance().getEditors(rightSide, project).single()
+            val textEditor = TextEditorProvider.getInstance().getTextEditor(editor)
+            assertTrue(UndoManager.getInstance(project).isUndoAvailable(textEditor))
+            UndoManager.getInstance(project).undo(textEditor)
+        }
+
+        assertEquals("proposed\n", rightSide.text)
     }
 
     /** The left side of a diff is the file as it is on disk, even if the IDE loaded the file before it changed. */
