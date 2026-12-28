@@ -13,7 +13,7 @@ import {
 	type WriteOperations,
 } from "@earendil-works/pi-coding-agent";
 import { createTwoFilesPatch, diffLines } from "diff";
-import { type Component, Container, Markdown, matchesKey, Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { type Component, Container, type Focusable, Input, Markdown, matchesKey, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { findIde, type IdeReview, openReview, type ReviewVerdict } from "./ide-client.ts";
 import { isReadOnlyCommand } from "./read-only-bash.ts";
@@ -175,15 +175,16 @@ function mergeChanges(base: string, accepted: string, onDisk: string): string | 
 
 type Choice = "yes" | "always" | "no";
 
-/** A question with a fixed list of answers. */
+/** A question with a list of answers, optionally followed by a text field. */
 interface Question<T> {
 	title: string;
 	// Shown on the line under the title.
 	detail?: string;
 	answers: { answer: T; label: string }[];
 	hint: string;
-	// Picked by `CYCLE_KEY`.
-	cycleKeyAnswer: T;
+	textField?: { placeholder: string; hint: string; getAnswer(text: string): T };
+	// Returns the answer `CYCLE_KEY` picks. `text` is what the text field holds, or an empty string.
+	getCycleKeyAnswer(text: string): T;
 	// Picked by esc.
 	cancelAnswer: T;
 }
@@ -198,40 +199,69 @@ function getEditQuestion(fileName: string, ideName: string | undefined): Questio
 			{ answer: "no", label: "No, and tell pi what to do differently (esc)" },
 		],
 		hint: ideName === undefined ? "1-3 or ↑↓ enter to answer" : "1-3 or ↑↓ enter to answer here, or accept/reject in the IDE",
-		cycleKeyAnswer: "always",
+		getCycleKeyAnswer: () => "always",
 		cancelAnswer: "no",
 	};
 }
 
-/** Asks whether to carry out a plan. The answer is the mode to continue in. */
-const PLAN_QUESTION: Question<Mode> = {
+interface PlanAnswer {
+	// The mode to continue in. "plan" means the plan isn't approved.
+	mode: Mode;
+	// What the user typed about the plan.
+	feedback?: string;
+}
+
+/** Asks whether to carry out a plan. */
+const PLAN_QUESTION: Question<PlanAnswer> = {
 	title: "Ready to code?",
 	detail: "Would you like to proceed?",
 	answers: [
-		{ answer: "auto", label: "Yes, and auto-accept edits (shift+tab)" },
-		{ answer: "manual", label: "Yes, manually approve edits" },
-		{ answer: "plan", label: "No, keep planning (esc)" },
+		{ answer: { mode: "auto" }, label: "Yes, and auto-accept edits (shift+tab)" },
+		{ answer: { mode: "manual" }, label: "Yes, manually approve edits" },
 	],
-	hint: "1-3 or ↑↓ enter to answer",
-	cycleKeyAnswer: "auto",
-	cancelAnswer: "plan",
+	hint: "1-3 or ↑↓ enter to answer, esc to keep planning",
+	textField: {
+		placeholder: "Tell pi what to change",
+		hint: "enter to send, shift+tab to approve with this feedback, esc to keep planning",
+		getAnswer: (text) => ({ mode: "plan", feedback: text }),
+	},
+	getCycleKeyAnswer: (text) => (text === "" ? { mode: "auto" } : { mode: "auto", feedback: text }),
+	cancelAnswer: { mode: "plan" },
 };
 
 /**
- * Asks a question in pi's editor slot: digits pick an answer, arrows and enter select one. Resolves undefined when
- * `dismiss` fires.
+ * Asks a question in pi's editor slot: digits pick an answer or move to the text field, arrows and enter select one.
+ * Resolves undefined when `dismiss` fires.
  */
 function askInPi<T>(ctx: ExtensionContext, question: Question<T>, dismiss: AbortSignal): Promise<T | undefined> {
 	if (ctx.mode !== "tui" || dismiss.aborted) {
 		return new Promise(() => {}); // only the IDE can answer
 	}
-	const { title, detail, answers, hint } = question;
+	const { title, detail, answers, hint, textField } = question;
+	const rowCount = answers.length + (textField === undefined ? 0 : 1);
 	return ctx.ui.custom<T | undefined>(
 		(tui, theme, keybindings, done) => {
 			let selected = 0;
+			const input = new Input({
+				prompt: `> ${rowCount}. `,
+				placeholder: textField?.placeholder,
+				placeholderStyle: (text) => theme.fg("dim", text),
+			});
+			const getText = () => input.getValue().trim();
+			// The text field is the row after the last answer.
+			const isTextFieldSelected = () => selected === answers.length;
 			dismiss.addEventListener("abort", () => done(undefined), { once: true });
-			return {
+			const prompt: Component & Focusable = {
+				// Set by pi's TUI.
+				focused: false,
 				render(width: number): string[] {
+					// The cursor is drawn only while the text field is selected.
+					input.focused = this.focused && isTextFieldSelected();
+					const textFieldLines: string[] = [];
+					if (textField !== undefined) {
+						const unselectedLine = `  ${rowCount}. ${getText() === "" ? textField.placeholder : getText()}`;
+						textFieldLines.push(...(isTextFieldSelected() ? input.render(width) : [unselectedLine]));
+					}
 					const lines = [
 						theme.fg("accent", theme.bold(title)),
 						...(detail === undefined ? [] : [detail]),
@@ -239,34 +269,48 @@ function askInPi<T>(ctx: ExtensionContext, question: Question<T>, dismiss: Abort
 						...answers.map(({ label }, i) =>
 							i === selected ? theme.fg("accent", `> ${i + 1}. ${label}`) : `  ${i + 1}. ${label}`,
 						),
+						...textFieldLines,
 						"",
-						theme.fg("dim", hint),
+						theme.fg("dim", textField !== undefined && isTextFieldSelected() ? textField.hint : hint),
 					];
 					return lines.map((line) => truncateToWidth(line, width));
 				},
 				handleInput(data: string): void {
-					const digit = Number(data);
+					// In the text field, digits, j and k are text.
+					const isTyping = isTextFieldSelected();
+					const digit = isTyping ? 0 : Number(data);
 					if (matchesKey(data, CYCLE_KEY)) {
-						done(question.cycleKeyAnswer);
+						done(question.getCycleKeyAnswer(getText()));
 					} else if (digit >= 1 && digit <= answers.length) {
 						done(answers[digit - 1].answer);
+					} else if (digit === rowCount) {
+						selected = answers.length;
+						tui.requestRender();
 					} else if (keybindings.matches(data, "app.tools.expand")) {
 						// The editor handles this key, but the prompt has replaced it.
 						ctx.ui.setToolsExpanded(!ctx.ui.getToolsExpanded());
-					} else if (keybindings.matches(data, "tui.select.up") || data === "k") {
-						selected = (selected + answers.length - 1) % answers.length;
+					} else if (keybindings.matches(data, "tui.select.up") || (!isTyping && data === "k")) {
+						selected = (selected + rowCount - 1) % rowCount;
 						tui.requestRender();
-					} else if (keybindings.matches(data, "tui.select.down") || data === "j") {
-						selected = (selected + 1) % answers.length;
+					} else if (keybindings.matches(data, "tui.select.down") || (!isTyping && data === "j")) {
+						selected = (selected + 1) % rowCount;
 						tui.requestRender();
 					} else if (keybindings.matches(data, "tui.select.confirm")) {
-						done(answers[selected].answer);
+						if (textField === undefined || !isTyping) {
+							done(answers[selected].answer);
+						} else if (getText() !== "") {
+							done(textField.getAnswer(getText()));
+						}
 					} else if (keybindings.matches(data, "tui.select.cancel")) {
 						done(question.cancelAnswer);
+					} else if (isTyping) {
+						input.handleInput(data);
+						tui.requestRender();
 					}
 				},
 				invalidate() {},
 			};
+			return prompt;
 		},
 		{ blocked: { kind: "permission", message: title } },
 	);
@@ -607,21 +651,26 @@ export default function (pi: ExtensionAPI) {
 				throw new Error("The user left plan mode before seeing the approval prompt. Ask them whether to carry out this plan.");
 			}
 			const dismiss = signal ?? new AbortController().signal;
-			const choice = await askInPi(ctx, PLAN_QUESTION, dismiss);
-			if (choice === undefined) {
+			const answer = await askInPi(ctx, PLAN_QUESTION, dismiss);
+			if (answer === undefined) {
 				throw new Error("Operation aborted");
 			}
-			if (choice === "plan") {
-				ctx.abort();
-				throw new Error("The user wants to keep planning and will tell you what to change. Plan mode is still active.");
+			const { feedback } = answer;
+			let reply: string;
+			if (answer.mode === "plan") {
+				if (feedback === undefined) {
+					ctx.abort();
+					throw new Error("The user wants to keep planning and will tell you what to change. Plan mode is still active.");
+				}
+				reply = `The user wants changes to the plan. Plan mode is still active. Revise the plan and call ${EXIT_PLAN_TOOL} again. Their feedback:\n${feedback}`;
+			} else {
+				setMode(answer.mode, ctx);
+				// The system prompt describes the old mode until the user's next message.
+				const modeNote = MODE_PROMPTS[answer.mode] ?? "Manual mode is on: the user reviews each edit.";
+				const task = feedback === undefined ? "Carry out the plan." : `Carry out the plan with this feedback:\n${feedback}`;
+				reply = `The user approved the plan. Plan mode is off. ${modeNote} ${task}`;
 			}
-			setMode(choice, ctx);
-			// The system prompt describes the old mode until the user's next message.
-			const modeNote = MODE_PROMPTS[choice] ?? "Manual mode is on: the user reviews each edit.";
-			return {
-				content: [{ type: "text", text: `The user approved the plan. Plan mode is off. ${modeNote} Carry out the plan.` }],
-				details: undefined,
-			};
+			return { content: [{ type: "text", text: reply }], details: undefined };
 		},
 	});
 

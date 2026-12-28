@@ -19,6 +19,10 @@ const YES = "1";
 const YES_FOR_SESSION = "2";
 const NO = "3";
 const CTRL_O = "\x0f";
+const ENTER = "\r";
+const ESC = "\x1b";
+const SHIFT_TAB = "\x1b[Z";
+const KEYBINDINGS: Record<string, string> = { "app.tools.expand": CTRL_O, "tui.select.confirm": ENTER, "tui.select.cancel": ESC };
 
 let project: string;
 let ide: MockIde;
@@ -56,7 +60,7 @@ class MockPi {
 			custom: (createPrompt: Function) =>
 				new Promise((resolve) => {
 					const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
-					const keybindings = { matches: (key: string, id: string) => key === CTRL_O && id === "app.tools.expand" };
+					const keybindings = { matches: (key: string, id: string) => KEYBINDINGS[id] === key };
 					const close = (answer: unknown) => {
 						this.prompt = undefined;
 						resolve(answer);
@@ -135,6 +139,13 @@ class MockPi {
 	async nextQuestion(): Promise<string> {
 		await waitUntil("pi to ask a question", () => this.prompt !== undefined);
 		return this.prompt!.render(200)[0];
+	}
+
+	/** Presses the key of each character in turn. */
+	type(text: string): void {
+		for (const character of text) {
+			this.press(character);
+		}
 	}
 
 	press(key: string): void {
@@ -316,7 +327,7 @@ test("shift+tab in the prompt accepts the diff and switches to auto mode", async
 	const file = createFile("a.txt", "old\n");
 	const firstWrite = pi.write(file, "first\n");
 	await ide.nextDiff();
-	pi.press("\x1b[Z");
+	pi.press(SHIFT_TAB);
 	await firstWrite;
 
 	await pi.write(file, "second\n");
@@ -403,13 +414,64 @@ test("approving a plan with manual approval switches to manual mode", async () =
 	await writing;
 });
 
-/** Declining a plan stops the turn, so the user can say what to change, and files stay protected. */
-test("declining a plan stops the turn in plan mode", async () => {
+/** Feedback goes to the model in the same turn, so it can revise the plan, and files stay protected. */
+test("typing what to change sends the feedback in plan mode", async () => {
+	pi.pressShiftTab();
+
+	const exiting = pi.exitPlan();
+	await pi.nextQuestion();
+	// The first 3 moves to the text field. The digits and letters after it are text, including the list's own keys.
+	pi.type("3keep 1 job");
+	pi.press(ENTER);
+
+	assert.equal(
+		await exiting,
+		"The user wants changes to the plan. Plan mode is still active. Revise the plan and call exit_plan again. Their feedback:\nkeep 1 job",
+	);
+	assert.equal(pi.turnAborted, false);
+	assert.equal(await pi.allows("write"), false);
+});
+
+/** Shift+Tab approves the plan and passes on what the user typed about it. */
+test("shift+tab in the text field approves the plan with the feedback", async () => {
+	pi.pressShiftTab();
+
+	const exiting = pi.exitPlan();
+	await pi.nextQuestion();
+	pi.type("3use tabs");
+	pi.press(SHIFT_TAB);
+
+	assert.equal(
+		await exiting,
+		"The user approved the plan. Plan mode is off. Auto mode is on: edits apply without the user's review. Carry out the plan with this feedback:\nuse tabs",
+	);
+	assert.equal(await pi.allows("write"), true);
+});
+
+/** Enter in an empty text field has no feedback to send, so the question stays open. */
+test("enter in the empty text field keeps asking", async () => {
 	pi.pressShiftTab();
 
 	const exiting = pi.exitPlan();
 	await pi.nextQuestion();
 	pi.press("3");
+	pi.press(ENTER);
+	pi.type("shorter");
+	pi.press(ENTER);
+
+	assert.equal(
+		await exiting,
+		"The user wants changes to the plan. Plan mode is still active. Revise the plan and call exit_plan again. Their feedback:\nshorter",
+	);
+});
+
+/** Esc stops the turn, so the user can say what to change in the editor, and files stay protected. */
+test("esc on a plan stops the turn in plan mode", async () => {
+	pi.pressShiftTab();
+
+	const exiting = pi.exitPlan();
+	await pi.nextQuestion();
+	pi.press(ESC);
 
 	await assert.rejects(exiting, { message: "The user wants to keep planning and will tell you what to change. Plan mode is still active." });
 	assert.equal(pi.turnAborted, true);

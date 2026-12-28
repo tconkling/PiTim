@@ -32,6 +32,8 @@ Shift+Tab cycles through three modes, shown in the footer. Each session starts i
 - **manual**: each edit is reviewed, in the IDE or in the terminal.
 - **plan**: read-only. `edit` and `write` are blocked. Bash commands and other tools that aren't known to be read-only ask first.
 
+When a plan is ready, the model calls the `exit_plan` tool. The plan appears in the transcript, and pi asks whether to carry it out in auto or manual mode. You can also type what to change: Enter sends that and stays in plan mode, and Shift+Tab approves the plan with it. Esc stops the turn and stays in plan mode.
+
 Pi reserves Shift+Tab for cycling the thinking level, and skips the extension's shortcut until you move that in `~/.pi/agent/keybindings.json`:
 
 ```json
