@@ -6,10 +6,13 @@ import {
 	type EditOperations,
 	type ExtensionAPI,
 	type ExtensionContext,
+	generateDiffString,
+	renderDiff,
+	type ToolDefinition,
 	type WriteOperations,
 } from "@earendil-works/pi-coding-agent";
 import { createTwoFilesPatch, diffLines } from "diff";
-import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
+import { type Component, Container, matchesKey, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { findIde, type IdeReview, openReview, type ReviewVerdict } from "./ide-client.ts";
 import { isReadOnlyCommand } from "./read-only-bash.ts";
 
@@ -50,6 +53,18 @@ interface WriteOutcome {
 	accepted?: string;
 	// Whether the file changed on disk between opening the diff and accepting it.
 	changedOnDisk?: boolean;
+}
+
+/** What a `write` that replaces a file's contents adds to its result. */
+interface WriteDetails {
+	// For display only, in the format `renderDiff` takes.
+	diff: string;
+}
+
+/** Shared by the renderers of one `write` call. */
+interface WriteRenderState {
+	diff?: string;
+	callComponent?: Component;
 }
 
 function normalizeEol(text: string): string {
@@ -95,6 +110,12 @@ async function readContents(filePath: string): Promise<string> {
 		}
 		throw e;
 	}
+}
+
+/** Returns a diff for display from the file's contents to `proposed`, or undefined if the file is new, empty or unchanged. */
+async function getReplacementDiff(filePath: string, proposed: string): Promise<string | undefined> {
+	const [before, after] = [await readContents(filePath), proposed].map((text) => normalizeEol(text.replace(/^\uFEFF/, "")));
+	return before === "" || before === after ? undefined : generateDiffString(before, after).diff;
 }
 
 /** A replacement of the whole lines between two character offsets. */
@@ -189,6 +210,9 @@ function askInPi(ctx: ExtensionContext, fileName: string, ideName: string | unde
 						done("always");
 					} else if (digit >= 1 && digit <= CHOICES.length) {
 						done(CHOICES[digit - 1].choice);
+					} else if (keybindings.matches(data, "app.tools.expand")) {
+						// The editor handles this key, but the prompt has replaced it.
+						ctx.ui.setToolsExpanded(!ctx.ui.getToolsExpanded());
 					} else if (keybindings.matches(data, "tui.select.up") || data === "k") {
 						selected = (selected + CHOICES.length - 1) % CHOICES.length;
 						tui.requestRender();
@@ -468,20 +492,59 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	pi.registerTool({
+	const renderWriteCall: NonNullable<ToolDefinition<typeof baseWrite.parameters, WriteDetails | undefined, WriteRenderState>["renderCall"]> = (
+		args,
+		theme,
+		context,
+	) => {
+		// The diff replaces the preview of the new contents. Empty contents leave only the title.
+		const shownArgs = context.state.diff === undefined ? args : { ...args, content: "" };
+		context.state.callComponent = baseWrite.renderCall!(shownArgs, theme, context);
+		return context.state.callComponent;
+	};
+
+	pi.registerTool<typeof baseWrite.parameters, WriteDetails | undefined, WriteRenderState>({
 		...baseWrite,
+		renderCall: renderWriteCall,
+		renderResult(result, options, theme, context) {
+			// A failed call's result has no details, so the diff comes from the update sent before the review.
+			const diff = result.details?.diff ?? context.state.diff;
+			const baseResult = { ...result, details: undefined };
+			if (diff === undefined) {
+				return baseWrite.renderResult!(baseResult, options, theme, context);
+			}
+			if (context.state.diff === undefined) {
+				// Pi has already rendered the call with its preview, so it's rendered again without one.
+				context.state.diff = diff;
+				renderWriteCall(context.args, theme, { ...context, lastComponent: context.state.callComponent });
+			}
+			const component = new Container();
+			component.addChild(new Text(`\n${renderDiff(diff)}`, 0, 0));
+			component.addChild(baseWrite.renderResult!(baseResult, options, theme, { ...context, lastComponent: undefined }));
+			return component;
+		},
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			const outcome: WriteOutcome = {};
+			let details: WriteDetails | undefined;
 			const result = await runInOrder((previousCall) => {
+				const reviewAndWrite = makeWriter(toolCallId, signal, ctx, outcome, previousCall);
 				const operations: WriteOperations = {
 					// The writer creates directories after the user accepts, so a rejected new file leaves none behind.
 					mkdir: async () => {},
-					writeFile: makeWriter(toolCallId, signal, ctx, outcome, previousCall),
+					writeFile: async (filePath, content) => {
+						const diff = await getReplacementDiff(filePath, content);
+						if (diff !== undefined) {
+							details = { diff };
+							onUpdate?.({ content: [], details });
+						}
+						await reviewAndWrite(filePath, content);
+					},
 				};
-				return createWriteToolDefinition(cwd, { operations }).execute(toolCallId, params, signal, onUpdate, ctx);
+				return createWriteToolDefinition(cwd, { operations }).execute(toolCallId, params, signal, undefined, ctx);
 			});
 			const note = getReviewNote(outcome);
-			return note ? { ...result, content: [...result.content, { type: "text", text: note }] } : result;
+			const content = note ? [...result.content, { type: "text" as const, text: note }] : result.content;
+			return { ...result, content, details };
 		},
 	});
 

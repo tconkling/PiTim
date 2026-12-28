@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
+import { stripVTControlCharacters } from "node:util";
+import { initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { MockIde } from "./mock-ide.ts";
 import { isReadOnlyCommand } from "./read-only-bash.ts";
 
@@ -16,6 +18,7 @@ const LOCK_DIR = path.join(home, ".pi", "ide");
 const YES = "1";
 const YES_FOR_SESSION = "2";
 const NO = "3";
+const CTRL_O = "\x0f";
 
 let project: string;
 let ide: MockIde;
@@ -33,6 +36,7 @@ after(() => fs.rmSync(home, { recursive: true, force: true }));
 class MockPi {
 	turnAborted = false;
 	allowInPlanMode = false;
+	toolsExpanded = false;
 	private readonly tools = new Map<string, any>();
 	private readonly handlers = new Map<string, Function>();
 	private cycleMode!: (ctx: any) => void;
@@ -46,14 +50,17 @@ class MockPi {
 			notify() {},
 			theme: { fg: (_color: string, text: string) => text },
 			confirm: async () => this.allowInPlanMode,
+			getToolsExpanded: () => this.toolsExpanded,
+			setToolsExpanded: (expanded: boolean) => (this.toolsExpanded = expanded),
 			custom: (createPrompt: Function) =>
 				new Promise((resolve) => {
 					const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
+					const keybindings = { matches: (key: string, id: string) => key === CTRL_O && id === "app.tools.expand" };
 					const close = (answer: unknown) => {
 						this.prompt = undefined;
 						resolve(answer);
 					};
-					this.prompt = createPrompt({ requestRender() {} }, theme, { matches: () => false }, close);
+					this.prompt = createPrompt({ requestRender() {} }, theme, keybindings, close);
 				}),
 		},
 	};
@@ -92,6 +99,23 @@ class MockPi {
 	startRun(sections: Record<string, string> = {}): Record<string, string> {
 		this.handlers.get("before_agent_start")!({ systemPromptOptions: { sections } }, this.ctx);
 		return sections;
+	}
+
+	/** Runs pi's `write` tool with its row in the transcript. `getRow` returns the row's lines as they are shown. */
+	writeWithRow(filePath: string, content: string): { writing: Promise<void>; getRow(): string[] } {
+		initTheme("dark");
+		const args = { path: filePath, content };
+		const tool = this.tools.get("write");
+		const row = new ToolExecutionComponent("write", "call-1", args, {}, tool, { requestRender() {} } as any, path.dirname(filePath));
+		row.setArgsComplete();
+		const showUpdate = (update: any) => row.updateResult({ ...update, isError: false }, true);
+		const writing = tool.execute("call-1", args, undefined, showUpdate, this.ctx).then(
+			(result: any) => row.updateResult({ ...result, isError: false }),
+			// Pi turns a tool's exception into a result without details.
+			(e: Error) => row.updateResult({ content: [{ type: "text", text: e.message }], isError: true }),
+		);
+		const getRow = () => row.render(120).map((line) => stripVTControlCharacters(line).trim()).filter((line) => line !== "");
+		return { writing, getRow };
 	}
 
 	/** Makes pi run without a terminal UI, as `pi -p` does. */
@@ -521,6 +545,67 @@ test("a change outside every IDE project is written directly without a terminal 
 	await pi.write(file, "proposed\n");
 
 	assert.equal(fs.readFileSync(file, "utf8"), "proposed\n");
+});
+
+/** The user needs to see what a rewrite changes before answering, and the transcript keeps showing it afterwards. */
+test("replacing a file shows a diff during and after the review", async () => {
+	ide.stop();
+	const file = createFile("a.txt", "one\ntwo\n");
+
+	const { writing, getRow } = pi.writeWithRow(file, "one\nTWO\n");
+	await pi.nextQuestion();
+	const rowDuringReview = getRow();
+	pi.press(YES);
+	await writing;
+
+	assert.deepEqual(rowDuringReview, [`write ~/${path.basename(project)}/a.txt`, "1 one", "-2 two", "+2 TWO"]);
+	assert.deepEqual(getRow(), rowDuringReview);
+});
+
+/** A rejected rewrite keeps its diff in the transcript, followed by the reason it failed. */
+test("rejecting a replacement keeps its diff above the error", async () => {
+	ide.stop();
+	const file = createFile("a.txt", "one\ntwo\n");
+
+	const { writing, getRow } = pi.writeWithRow(file, "one\nTWO\n");
+	await pi.nextQuestion();
+	pi.press(NO);
+	await writing;
+
+	assert.deepEqual(getRow(), [
+		`write ~/${path.basename(project)}/a.txt`,
+		"1 one",
+		"-2 two",
+		"+2 TWO",
+		"The user rejected this change and will tell you what to do differently. The file is unchanged.",
+	]);
+});
+
+/** A new file has nothing to compare with, so its contents are shown. */
+test("writing a new file shows its contents", async () => {
+	ide.stop();
+
+	const { writing, getRow } = pi.writeWithRow(path.join(project, "new.txt"), "one\ntwo\n");
+	await pi.nextQuestion();
+	pi.press(YES);
+	await writing;
+
+	assert.deepEqual(getRow(), [`write ~/${path.basename(project)}/new.txt`, "one", "two"]);
+});
+
+/** Long contents are cut off in the transcript, so the key that expands them also works while pi asks. */
+test("ctrl+o in the prompt expands and collapses tool output", async () => {
+	ide.stop();
+	const writing = pi.write(path.join(project, "new.txt"), "text\n");
+	await pi.nextQuestion();
+
+	pi.press(CTRL_O);
+	assert.equal(pi.toolsExpanded, true);
+	pi.press(CTRL_O);
+	assert.equal(pi.toolsExpanded, false);
+
+	pi.press(YES);
+	await writing;
 });
 
 /** With nested projects open, a file is reviewed in the window of the innermost one. */

@@ -38,6 +38,8 @@ Answer a diff in the IDE or in pi's prompt, whichever is closer. In pi, 1 accept
 
 When no IDE window's project holds the file, or the IDE can't be reached, pi asks the same question in the terminal, below the change in the transcript. Without a terminal UI (such as `pi -p`), those edits are written directly.
 
+In the transcript, a `write` that replaces a file's contents shows a diff. A new file shows its first lines, and Ctrl+O expands them, also while pi asks.
+
 ## How it works
 
 The extension replaces pi's `edit` and `write` tools with the built-in ones plus custom file operations. The built-in tool computes the new file contents; the custom `writeFile` sends them to the IDE and waits:
