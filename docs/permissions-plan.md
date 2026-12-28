@@ -98,7 +98,7 @@ Matching shell commands:
 - `timeout`, `time`, `nice`, `nohup`, `stdbuf`, `command`, `builtin`, `noglob`, and `xargs` without flags are removed before matching, as Claude Code does. `command -v` stays, because it only looks up a command.
 - Deny and ask rules match past variable assignments, so `Bash(rm *)` matches `FOO=1 rm a`. Allow rules don't, so `FOO=1 npm test` asks even if `Bash(npm test *)` is allowed. Claude Code makes exceptions for some harmless variables, but its documentation doesn't list them.
 - A rule with a wildcard never allows a command that runs another command or deletes files through its arguments, such as `watch` or `find -delete`.
-- A command that can't be split safely (command substitution, subshells, redirections to files) matches allow rules only if a rule equals the whole line. If any deny or ask rule for `Bash` exists, such a command asks in every mode, because the rule can't be ruled out.
+- A command that can't be split safely (command substitution, subshells, loops and `if`, redirections to files) matches allow rules only if a rule equals the whole line. If any deny or ask rule for `Bash` exists, such a command asks in every mode, because the rule can't be ruled out.
 
 Rules match the text of a command. They prevent mistakes, but they aren't a security boundary: `sh -c 'rm a'` doesn't match `Bash(rm *)`. The README has to say this.
 
@@ -142,7 +142,7 @@ The prompt for a command has a "Yes, and don't ask again for" answer that shows 
 Nothing calls this code until stage 3.
 
 - [x] Settle the differences from Claude Code's rules with the user, and update the design.
-- [ ] Split command lines into parts, based on the parser in `read-only-bash.ts`. Report which commands can't be split safely. Review the existing read-only list again as part of this step.
+- [x] Split command lines into parts, based on the parser in `read-only-bash.ts`. Report which commands can't be split safely. Review the existing read-only list again as part of this step.
 - [ ] Parse and match `Bash` rules.
 - [ ] Parse and match path and MCP rules.
 - [ ] Add the decision function, with a test for each line of the decision order and each detail under it.

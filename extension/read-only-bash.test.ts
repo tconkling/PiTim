@@ -9,6 +9,8 @@ test("only commands that can't write count as read-only", () => {
 		"git -C /tmp log --oneline; git diff",
 		"sed -n 1,20p a.txt",
 		"find . -name '*.ts'",
+		"cat *.ts $HOME/a.txt",
+		"file a.png & printf '%s' a",
 	]) {
 		assert.equal(isReadOnlyCommand(command), true, command);
 	}
@@ -29,6 +31,16 @@ test("only commands that can't write count as read-only", () => {
 		"git diff --output=a.txt",
 		"env rm a",
 		"FOO=1 rm a",
+		"file -bC -m magic",
+		"file --compile -m magic",
+		"printf -v PATH /tmp; ls",
+		"git diff --ext",
+		"find . -rm",
+		// A file named `-delete` or a variable that holds it would become an option.
+		"find . *",
+		"find . $ACTION",
+		// Bash doesn't split words at a non-breaking space, so this runs a program whose name contains one.
+		"cat\u00a0a.txt",
 	]) {
 		assert.equal(isReadOnlyCommand(command), false, command);
 	}
