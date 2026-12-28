@@ -40,3 +40,12 @@ test("a rule with a hyphen matches pi's name for the tool", () => {
 	assert.equal(isMcpToolAllowed("mcp__my-server__*", "mcp__my_server__list_all"), true);
 	assert.equal(matchesMcpTool("mcp__my-server__list-all", "mcp__my_server__list_all"), true);
 });
+
+/** Pi cuts off a name over 64 characters and adds a hash. Only rules that restrict match without the part cut off. */
+test("a deny or ask rule matches a tool whose name pi shortens", () => {
+	const toolName = "mcp__claude_ai_Google_Calendar_Workspace__delete_all_ev_64981472";
+	const rule = "mcp__claude_ai_Google_Calendar_Workspace__delete_all_events_in_a_calendar_range";
+	assert.equal(matchesMcpTool(rule, toolName), true);
+	assert.equal(isMcpToolAllowed(rule, toolName), false);
+	assert.equal(matchesMcpTool("mcp__claude_ai_Google_Calendar_Workspace__create_all_events_in_a_calendar_range", toolName), false);
+});
