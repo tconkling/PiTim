@@ -160,6 +160,18 @@ test("problems in the rule files are shown once", async () => {
 	assert.deepEqual(pi.notifications, [`The deny rule Write(a) in ${file} has no effect in pi: use Edit(a) instead.`]);
 });
 
+/** `pi -p` drops notifications, and its answer goes to the standard output. */
+test("without a UI, problems in the rule files go to the error output", async (t) => {
+	const logError = t.mock.method(console, "error", () => {});
+	pi.removeTerminal();
+	const file = writeRules({ deny: ["Write(a)"] });
+	await pi.allows("read");
+	assert.deepEqual(
+		logError.mock.calls.map((call) => call.arguments),
+		[[`The deny rule Write(a) in ${file} has no effect in pi: use Edit(a) instead.`]],
+	);
+});
+
 /** The model can't see the footer, so the system prompt says when plan or auto mode is on. */
 test("the system prompt describes plan and auto mode while they're on", () => {
 	pi.pressShiftTab();

@@ -144,7 +144,12 @@ export default function (pi: ExtensionAPI) {
 		if (warnings !== shownWarnings) {
 			shownWarnings = warnings;
 			if (warnings !== "") {
-				ctx.ui.notify(warnings, "warning");
+				if (ctx.hasUI) {
+					ctx.ui.notify(warnings, "warning");
+				} else {
+					// Notifications do nothing here, and the standard output is for pi's answer.
+					console.error(warnings);
+				}
 			}
 		}
 	}

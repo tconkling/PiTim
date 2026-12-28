@@ -24,6 +24,7 @@ export class MockPi {
 	private prompt: { handleInput(key: string): void; render(width: number): string[] } | undefined;
 	private readonly ctx = {
 		mode: "tui",
+		hasUI: true,
 		cwd: os.homedir(),
 		signal: this.turn.signal,
 		abort: () => {
@@ -120,6 +121,7 @@ export class MockPi {
 	/** Makes pi run without a terminal UI, as `pi -p` does. */
 	removeTerminal(): void {
 		this.ctx.mode = "print";
+		this.ctx.hasUI = false;
 	}
 
 	/** Returns the question pi is asking, waiting for it if necessary. */
