@@ -25,11 +25,25 @@ function runGit(cwd: string, ...args: string[]): string | undefined {
 	return status === 0 ? stdout.trim() : undefined;
 }
 
+/** Returns the closest directory with a `.git` entry, starting from `cwd` and going up. */
+function findGitEntryDir(cwd: string): string | undefined {
+	let directory = cwd;
+	while (!fs.existsSync(path.join(directory, ".git"))) {
+		const parent = path.dirname(directory);
+		if (parent === directory) {
+			return undefined;
+		}
+		directory = parent;
+	}
+	return directory;
+}
+
 /** Returns the root of the repository that contains `cwd`. In a worktree, that's the root of the main checkout. */
 function findRepositoryRoot(cwd: string): string | undefined {
 	const gitDir = runGit(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
 	if (gitDir === undefined) {
-		return undefined;
+		// Git also fails inside a repository, for example if it isn't installed or another user owns the repository.
+		return findGitEntryDir(cwd);
 	}
 	// A submodule's git directory is inside that of the repository around it.
 	return path.basename(gitDir) === ".git" ? path.dirname(gitDir) : runGit(cwd, "rev-parse", "--show-toplevel");

@@ -102,6 +102,24 @@ test("allow rules in a local file in a submodule need trust", () => {
 	assert.deepEqual(getTexts(new RuleFiles(repository).load().rules).allow, []);
 });
 
+/** Without git, nothing shows whether the local file is the user's own, so only its allow rules need trust. */
+test("in a repository that git refuses, the root's local file applies and its allow rules need trust", () => {
+	const directory = path.join(repository, "a");
+	fs.mkdirSync(directory);
+	writeRules(repository, "settings.local.json", { allow: ["Bash"], deny: ["Edit(b)"] });
+	// Makes git fail as it does in a repository that another user owns.
+	process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = "1";
+	try {
+		for (const cwd of [repository, directory]) {
+			assert.deepEqual(getTexts(new RuleFiles(cwd).load().rules), { allow: [], ask: [], deny: ["Edit(b)"] }, cwd);
+		}
+		trust(repository);
+		assert.deepEqual(getTexts(new RuleFiles(directory).load().rules).allow, ["Bash"]);
+	} finally {
+		delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+	}
+});
+
 /** Claude Code looks for the shared file only where it was started, and for the local file at the root. */
 test("in a subdirectory, the local file comes from the root and the project file doesn't", () => {
 	const directory = path.join(repository, "a");
