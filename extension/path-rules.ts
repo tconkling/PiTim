@@ -33,6 +33,20 @@ export function getToolPaths(requested: string, cwd: string): string[] {
 	return [...new Set([absolute, getRealPath(absolute)])];
 }
 
+/** Returns the path from a directory to a file in it, in lower case and with slashes, or undefined if it isn't in there. */
+function getInnerPath(directory: string, filePath: string): string | undefined {
+	// File systems on macOS and Windows ignore case.
+	const relative = path.relative(directory.toLowerCase(), filePath.toLowerCase()).split(path.sep).join("/");
+	return relative === ".." || relative.startsWith("../") || path.isAbsolute(relative) ? undefined : relative;
+}
+
+/** Returns whether any of a file's paths is one of `locations` or inside one. */
+export function isInside(locations: readonly string[], filePaths: string[]): boolean {
+	return locations
+		.flatMap((location) => [location, getRealPath(location)])
+		.some((location) => filePaths.some((filePath) => getInnerPath(location, filePath) !== undefined));
+}
+
 /** Returns the source of a regular expression for one part of a pattern between slashes. */
 function getSegmentSource(segment: string): string {
 	const tokens = segment.match(/\\.|\[!?[^\]]+\]|[^]/g) ?? [];
@@ -93,12 +107,12 @@ export function matchesPath(pattern: string, filePaths: string[], { cwd, setting
 	while (isAnchored && segments.length > 1 && !/[*?[\\]/.test(segments[0])) {
 		base = path.join(base, segments.shift()!);
 	}
-	// File systems on macOS and Windows ignore case.
+	// The paths it's compared with are in lower case.
 	const expression = getExpression(segments.map((segment) => segment.toLowerCase()), isAnchored);
 	return [base, getRealPath(base)].some((root) =>
 		filePaths.some((filePath) => {
-			const relative = path.relative(root.toLowerCase(), filePath.toLowerCase()).split(path.sep).join("/");
-			return relative !== ".." && !relative.startsWith("../") && !path.isAbsolute(relative) && expression.test(relative);
+			const innerPath = getInnerPath(root, filePath);
+			return innerPath !== undefined && expression.test(innerPath);
 		}),
 	);
 }

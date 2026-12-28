@@ -145,7 +145,7 @@ Nothing calls this code until stage 3.
 - [x] Split command lines into parts, based on the parser in `read-only-bash.ts`. Report which commands can't be split safely. Review the existing read-only list again as part of this step.
 - [x] Parse and match `Bash` rules.
 - [x] Parse and match path and MCP rules.
-- [ ] Add the decision function, with a test for each line of the decision order and each detail under it.
+- [x] Add the decision function, with a test for each line of the decision order and each detail under it.
 - [ ] Load rules from the settings files, including trust, worktrees, reloading and files that can't be parsed.
 
 ### Stage 3: apply the rules

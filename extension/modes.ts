@@ -2,14 +2,11 @@ import { type ExtensionAPI, type ExtensionContext, getMarkdownTheme, type ThemeA
 import { type Color, Markdown, replaceControlCharacters, rgbColor } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { REVIEW_NEEDED_EVENT, type ReviewNeededEvent, SET_REVIEW_EVENT, type SetReviewEvent } from "./events.ts";
+import { EXIT_PLAN_TOOL, type Mode } from "./permissions.ts";
 import { askInPi, CYCLE_KEY, type Question } from "./prompt.ts";
 import { isReadOnlyCommand } from "./read-only-bash.ts";
 
 const MODE_STATUS_KEY = "ide-diff-mode";
-const EXIT_PLAN_TOOL = "exit_plan";
-
-/** auto applies edits without review, manual reviews each one in the IDE, plan is read-only. */
-type Mode = "auto" | "manual" | "plan";
 
 // In the order that shift+tab cycles through them.
 const MODES: Mode[] = ["auto", "manual", "plan"];
