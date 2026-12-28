@@ -201,6 +201,27 @@ class IdeServerTest {
         assertEquals(emptyList(), openTabs())
     }
 
+    /** The agent reads files from disk, so the new formatting is saved by the time `reformat_file` answers. */
+    @Test
+    fun `reformat_file saves the file`() {
+        val file = createFile("reformatted.xml", "<a><b/></a>\n")
+
+        assertEquals(listOf("OK"), pi.call("reformat_file", "file_path" to file.toString()).await())
+
+        assertEquals("<a>\n    <b/>\n</a>\n", Files.readString(file))
+    }
+
+    /** The IDE doesn't reformat a read-only file, and `reformat_file` tells the agent why. */
+    @Test
+    fun `reformat_file answers with an error for a read-only file`() {
+        val file = createFile("read-only.xml", "<a><b/></a>\n")
+        assertTrue(file.toFile().setWritable(false))
+
+        assertEquals(listOf("File is read-only"), pi.call("reformat_file", "file_path" to file.toString()).await())
+
+        assertEquals("<a><b/></a>\n", Files.readString(file))
+    }
+
     /** `openFile` selects the requested text, and Claude Code hears about every new selection. */
     @Test
     fun `selecting text in a file sends the selection to Claude Code`() {

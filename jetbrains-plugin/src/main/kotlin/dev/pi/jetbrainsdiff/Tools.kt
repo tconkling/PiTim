@@ -170,18 +170,32 @@ object Tools {
     private fun getAllOpenedFilePaths(server: IdeServer): JsonObject =
         ok(FileEditorManager.getInstance(server.project).openFiles.filter { it.isInLocalFileSystem }.joinToString("\n") { it.path })
 
+    /**
+     * Reformats a file and saves it, so an agent that reads it from disk gets the new formatting.
+     */
     private fun reformatFile(server: IdeServer, args: JsonObject): CompletableFuture<JsonObject> {
         val path = str(args, "file_path") ?: return CompletableFuture.completedFuture(MCP.error("reformat_file needs file_path"))
         return onPool { findFile(path) }.thenCompose { file ->
             val done = CompletableFuture<JsonObject>()
             ApplicationManager.getApplication().invokeLater({
-                val psi = file?.let { runReadActionBlocking { PsiManager.getInstance(server.project).findFile(it) } }
-                if (psi == null) {
-                    done.complete(ok("File not found"))
-                } else {
-                    ReformatCodeProcessor(psi, false).apply {
-                        setPostRunnable { done.complete(ok()) }
-                    }.run()
+                try {
+                    val psi = file?.let { runReadActionBlocking { PsiManager.getInstance(server.project).findFile(it) } }
+                    if (file == null || psi == null) {
+                        done.complete(ok("File not found"))
+                    } else if (!file.isWritable) {
+                        // `ReformatCodeProcessor` never runs its post-runnable for a file it can't write.
+                        done.complete(MCP.error("File is read-only"))
+                    } else {
+                        ReformatCodeProcessor(psi, false).apply {
+                            setPostRunnable {
+                                val documents = FileDocumentManager.getInstance()
+                                documents.getDocument(file)?.let { documents.saveDocument(it) }
+                                done.complete(ok())
+                            }
+                        }.run()
+                    }
+                } catch (e: Throwable) {
+                    done.completeExceptionally(e)
                 }
             }, ModalityState.nonModal())
             done
