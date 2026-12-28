@@ -5,7 +5,7 @@ Shows every `edit` and `write` that pi proposes in a JetBrains IDE's diff viewer
 There are two parts: a pi package (`extension/`) and an IDE plugin (`jetbrains-plugin/`). The package holds two extensions, which work alone or together:
 
 - **Edit review** (`edit-review.ts`) shows each change and waits for your answer.
-- **Modes** (`modes.ts`) adds auto, manual and plan mode on Shift+Tab.
+- **Modes** (`modes.ts`) adds auto, manual and plan mode on Shift+Tab, and applies the permission rules in Claude Code's settings files.
 
 The IDE plugin also serves Claude Code, as a replacement for the Claude Code JetBrains plugin that leaves keyboard focus alone.
 
@@ -27,31 +27,31 @@ pi install git:github.com/tconkling/PiJetBrainsDiff
 
 This adds the package to `packages` in `~/.pi/agent/settings.json`. If you copy that file to another machine, pi installs the package there the next time it starts. `pi update --extensions` updates it.
 
-To work on the extensions, use a local checkout instead. Run `npm install` in it once, then start pi with `pi -e path/to/PiJetBrainsDiff` or add the directory to `extensions` in `~/.pi/agent/settings.json`.
+To work on the extensions, use a local checkout instead. Run `npm install` in it once, then start pi with `pi -e path/to/PiJetBrainsDiff` or add the directory to `packages` in `~/.pi/agent/settings.json`.
 
 ### Turn one extension off
 
-Run `pi config` and disable `edit-review.ts` or `modes.ts`. You can also edit `~/.pi/agent/settings.json`. For a package installed from GitHub, exclude the file in its entry in `packages`:
+Run `pi config` and disable `edit-review.ts` or `modes.ts`. You can also edit `~/.pi/agent/settings.json` and exclude the file in the package's entry. For a local checkout, `source` is its path:
 
 ```json
 { "packages": [{ "source": "git:github.com/tconkling/PiJetBrainsDiff", "extensions": ["!extension/modes.ts"] }] }
 ```
 
-For a local checkout, list only the file you want in `extensions`:
+The same entry in a project's `.pi/settings.json` turns the extension off only in that project. This works if your own settings list the package in `packages`, not in `extensions`.
 
-```json
-{ "extensions": ["/path/to/PiJetBrainsDiff/extension/edit-review.ts"] }
-```
-
-Without the modes, every edit is reviewed until you turn review off, with `/ide-diff off` or the second answer to a diff. That lasts for the session. Without edit review, manual mode doesn't ask about edits, and plan mode still blocks them.
+Without the modes, no permission rules apply, and every edit is reviewed until you turn review off, with `/ide-diff off` or the second answer to a diff. That lasts for the session. Without edit review, manual mode asks about each edit without showing a diff in the IDE.
 
 ### Modes
 
 Shift+Tab cycles through three modes, shown in the footer. Each session starts in manual mode.
 
-- **auto**: edits are written without review.
-- **manual**: each edit is reviewed, in the IDE or in the terminal.
-- **plan**: read-only. `edit` and `write` are blocked. Bash commands and other tools that aren't known to be read-only ask first.
+- **auto**: everything runs without asking, except what your deny and ask rules match and edits to files that control permissions.
+- **manual**: each edit is reviewed, in the IDE or in the terminal. Bash commands and other tools ask first, unless they're known to be read-only or an allow rule matches.
+- **plan**: read-only. `edit` and `write` are blocked. Bash commands and other tools that aren't known to be read-only ask first, whatever your allow rules say.
+
+The files that control permissions are the Claude Code settings files listed below, `~/.claude.json`, pi's `settings.json` files, and the code of these extensions. If you work on the extensions, edits to them ask in auto mode too. To avoid that, turn the modes off in the checkout.
+
+Without a terminal UI (such as `pi -p`), nobody can answer. Calls that an ask rule matches and edits to files that control permissions are blocked, and other calls run.
 
 When a plan is ready, the model calls the `exit_plan` tool. The plan appears in the transcript, and pi asks whether to carry it out in auto or manual mode. You can also type what to change: Enter sends that and stays in plan mode, and Shift+Tab approves the plan with it. Esc stops the turn and stays in plan mode.
 
@@ -60,6 +60,30 @@ Pi reserves Shift+Tab for cycling the thinking level, and skips the modes extens
 ```json
 { "app.thinking.cycle": "alt+t" }
 ```
+
+### Permission rules
+
+The rules use [Claude Code's syntax](https://code.claude.com/docs/en/permissions), and both programs read them from the same files:
+
+- `~/.claude/settings.json`
+- `.claude/settings.json` in the directory you start pi in
+- `.claude/settings.local.json` at the root of the git repository, or of the main checkout if you're in a worktree
+
+A change to these files applies right away. Allow rules from a repository's `settings.json` count only if you accepted Claude Code's trust dialog for that repository. The same goes for `settings.local.json` if the repository contains it.
+
+| Rule | Matches |
+|---|---|
+| `Bash(npm test)`, `Bash(npm test *)`, `Bash` | That exact command, the command with any arguments, every command |
+| `Read(.env)`, `Edit(src/**)` | Files, by gitignore pattern. Only in deny and ask rules. |
+| `mcp__github__get_issue`, `mcp__github` | One MCP tool, every tool of a server |
+
+Each command of a line such as `npm test && git push` is checked by itself. A command that can't be checked, such as one with `$(...)` or `> file`, asks in manual mode. If you have any deny or ask rules for `Bash`, it asks in auto mode too.
+
+In manual mode, "Yes, and don't ask again for" adds the rules it shows to `settings.local.json`, where Claude Code uses them too. If git doesn't ignore that file yet, add it to `.gitignore`.
+
+These parts of Claude Code's syntax aren't supported: rules for parameters, such as `Bash(run_in_background:true)`, paths that start with `!`, and rules for tools that pi doesn't have. Pi shows a warning for each deny or ask rule that has no effect.
+
+**The rules prevent mistakes. They aren't a security boundary.** They match the text of a command, so `Bash(rm *)` doesn't stop `sh -c 'rm a'` or `/bin/rm a`, and a rule for `Edit` doesn't stop a command from writing the file. To limit what pi can do, [run it in a container or sandbox](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/containerization.md).
 
 ### Edit review
 

@@ -153,7 +153,7 @@ Nothing calls this code until stage 3.
 - [x] Replace the plan mode checks in the `tool_call` handler with the decision function, and apply deny and ask rules in every mode.
 - [x] Make manual mode ask about calls that aren't read-only or allowed, with "Yes" and "No, and tell pi what to do differently". Add the "Is edit review running?" event, and ask about edits when edit review is off.
 - [x] Add "Yes, and don't ask again for", which saves rules.
-- [ ] Update the README: rules, where they come from, what isn't supported, and that they aren't a security boundary.
+- [x] Update the README: rules, where they come from, what isn't supported, and that they aren't a security boundary.
 
 ### Stage 4: rename
 
