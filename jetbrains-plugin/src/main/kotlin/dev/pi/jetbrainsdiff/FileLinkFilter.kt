@@ -55,8 +55,11 @@ class FileLinkFilter(private val project: Project) : Filter {
             "(?:Read|Write|Edit|Bash|Search|Fetch|Web Search|LSP|Edit Notebook|BashOutput|AgentOutputTool|ReadMcpResource|Update|Create)" +
                 "\\(([^\\s)]+(?:\\.[a-zA-Z0-9]+)?)\\)",
         )
+
+        // A whole word with a dot or slash in it, without colons except after a Windows drive letter, then an
+        // optional `:line` or `:first-last`. The possessive `++` keeps matching fast on very long lines.
         private val FILE_PATH = Regex(
-            "(?:^|\\s)((?:\\.[^/\\s()]+|[^\\s().]+\\.[a-zA-Z0-9]+|[^\\s()]+/[^\\s()]+))(?::(\\d+)(?:-(\\d+))?)?(?:\\s|$)",
+            "(?<!\\S)(?=\\S*[./])((?:[a-zA-Z]:(?=[/\\\\]))?[^\\s():]++)(?::(\\d+)(?:-(\\d+))?)?(?!\\S)",
         )
     }
 }

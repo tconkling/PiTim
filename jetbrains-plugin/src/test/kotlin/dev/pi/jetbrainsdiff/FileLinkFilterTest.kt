@@ -31,6 +31,20 @@ class FileLinkFilterTest {
         assertEquals(emptyList(), linksIn("bump and/or remove version 1.5.2"))
     }
 
+    /** File names may have several dots, and every path on a line links. Text that isn't an existing file doesn't. */
+    @Test
+    fun `every existing path on a line becomes a link`() {
+        createFile("index.test.ts", "")
+        createFile("src/app.test.ts", "")
+        createFile(".github/workflows/ci.yml", "")
+
+        assertEquals(
+            listOf("index.test.ts", "src/app.test.ts", ".github/workflows/ci.yml"),
+            linksIn("index.test.ts src/app.test.ts:10 .github/workflows/ci.yml:5-7"),
+        )
+        assertEquals(emptyList(), linksIn("missing.test.ts src/missing.ts:10 src https://example.com/index.test.ts 10:30 e.g. ./"))
+    }
+
     /** `10-20` after a path is a line range. */
     @Test
     fun `clicking a link with a line range selects those lines`() {
@@ -41,6 +55,18 @@ class FileLinkFilterTest {
 
         waitUntil("text to be selected") { selectedText() != null }
         assertEquals("two\nthree", selectedText())
+    }
+
+    /** The number after a path with several dots is a line, not part of the file name. */
+    @Test
+    fun `clicking a link with a line number selects that line`() {
+        createFile("src/app.test.ts", "one\ntwo\nthree\n")
+
+        val link = applyFilter("src/app.test.ts:2").single()
+        runInEdtAndWait { link.hyperlinkInfo!!.navigate(project) }
+
+        waitUntil("text to be selected") { selectedText() != null }
+        assertEquals("two", selectedText())
     }
 
     private fun createFile(name: String, contents: String) {
