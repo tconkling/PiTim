@@ -158,29 +158,37 @@ test("saved rules are added to the repository's file", () => {
 	fs.writeFileSync(repositoryFile, `${JSON.stringify(lists, null, "\t")}\n`);
 	const files = new RuleFiles(repository);
 
-	files.saveAllowRules(["Bash(npm test *)", "Bash(make)"]);
+	files.saveAllowRules(["Bash(npm test *)", "Bash(make)"], "repository");
 
 	lists.allow.push("Bash(npm test *)", "Bash(make)");
 	assert.equal(fs.readFileSync(repositoryFile, "utf8"), `${JSON.stringify(lists, null, "\t")}\n`);
 	assert.deepEqual(getTexts(files.load().rules).allow, ["Bash(a)", "Bash(npm test *)", "Bash(make)"]);
 });
 
+/** The general file and its directory don't have to exist yet, and pi doesn't have to run in a repository. */
+test("rules for every repository are saved to the general file", () => {
+	const files = new RuleFiles(home);
+	files.saveAllowRules(["Bash(make)"], "general");
+	assert.equal(fs.readFileSync(generalFile, "utf8"), '{\n  "allow": [\n    "Bash(make)"\n  ]\n}\n');
+	assert.deepEqual(getTexts(new RuleFiles(repository).load().rules).allow, ["Bash(make)"]);
+});
+
 /** Writing to a file that can't be parsed would lose what the user has in it. */
 test("rules aren't saved in a file that isn't valid", () => {
 	writeRules(repositoryFile, {});
 	fs.writeFileSync(repositoryFile, "{");
-	assert.throws(() => new RuleFiles(repository).saveAllowRules(["Bash(a)"]), SyntaxError);
+	assert.throws(() => new RuleFiles(repository).saveAllowRules(["Bash(a)"], "repository"), SyntaxError);
 	assert.equal(fs.readFileSync(repositoryFile, "utf8"), "{");
 });
 
 /** There's no repository's file outside a repository, and allow rules in a tracked one are ignored. */
-test("rules can be saved only where they would apply", () => {
-	assert.equal(new RuleFiles(repository).canSaveRules(), true);
-	assert.equal(new RuleFiles(home).canSaveRules(), false);
+test("rules can be saved for a repository only if they would apply", () => {
+	assert.equal(new RuleFiles(repository).getSavableRepositoryName(), "repository");
+	assert.equal(new RuleFiles(home).getSavableRepositoryName(), undefined);
 
 	writeRules(repositoryFile, {});
 	runGit("add", "--force", ".pi/permissions.json");
-	assert.equal(new RuleFiles(repository).canSaveRules(), false);
+	assert.equal(new RuleFiles(repository).getSavableRepositoryName(), undefined);
 });
 
 test("a file that isn't valid gives a warning and no rules", () => {

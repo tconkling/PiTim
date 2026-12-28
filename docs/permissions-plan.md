@@ -189,7 +189,7 @@ Each step updates the README for what it changes.
 
 - [x] Read rules from the general file and the repository's file instead of Claude Code's files, and save rules to the repository's file. Remove the code that reads Claude Code's trust. Warn about ignored allow rules in a file that came with the repository. Protect the two new files from edits instead of Claude Code's files. When this lands, remind the user that the rules in Claude Code's files no longer apply in pi, that the ones to keep have to be copied, and that `.pi/permissions.json` has to be added to the global gitignore.
 - [x] Make path patterns start from the root of the repository, in both files.
-- [ ] Add the answer that saves rules for every repository.
+- [x] Add the answer that saves rules for every repository.
 
 ### Stage 5: rename
 

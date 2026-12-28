@@ -96,7 +96,7 @@ In a gitignore pattern, `[slug]` stands for one of the letters in it. To match a
 
 Each command of a line such as `npm test && git push` is checked by itself. A command that can't be checked, such as one with `$(...)` or `> file`, asks in manual mode. If you have any deny or ask rules for `Bash`, it asks in auto mode too.
 
-In manual mode, "Yes, and don't ask again for" adds the rules it shows to the repository's file.
+In manual mode, two answers save the rules they show. "Yes, and don't ask again in" with the repository's name adds them to the repository's file, and "in any repo" adds them to the general file. The first one isn't offered outside a repository, or if git tracks the repository's file.
 
 These parts of Claude Code's syntax aren't supported: rules for parameters, such as `Bash(run_in_background:true)`, paths that start with `!`, and rules for tools that pi doesn't have. Pi shows a warning for each deny or ask rule that has no effect.
 

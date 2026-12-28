@@ -9,6 +9,9 @@ const RULE_FILE_NAME = "permissions.json";
 
 const RULE_KINDS = ["allow", "ask", "deny"] as const satisfies (keyof PermissionRules)[];
 
+/** Where a rule applies: in the repository that pi runs in, or everywhere. */
+export type RuleScope = "repository" | "general";
+
 export interface LoadedRules {
 	rules: PermissionRules;
 	// Problems the user needs to know about, such as deny rules that have no effect.
@@ -90,6 +93,7 @@ function getProblem(text: string, rule: PermissionRule | undefined): string | un
 export class RuleFiles {
 	/** The rule files, whether they exist or not. */
 	readonly paths: string[];
+	private readonly generalFile = path.join(getAgentDir(), RULE_FILE_NAME);
 	private readonly repository: Repository | undefined;
 	// The directory that path patterns start from. In a worktree, that's its own root, because pi changes the files there.
 	private readonly patternDir: string;
@@ -99,8 +103,7 @@ export class RuleFiles {
 		const root = findRepositoryRoot(cwd);
 		this.repository = root === undefined ? undefined : { root, ruleFile: path.join(root, CONFIG_DIR_NAME, RULE_FILE_NAME) };
 		this.patternDir = findGitEntryDir(cwd) ?? cwd;
-		const generalFile = path.join(getAgentDir(), RULE_FILE_NAME);
-		this.paths = this.repository === undefined ? [generalFile] : [generalFile, this.repository.ruleFile];
+		this.paths = this.repository === undefined ? [this.generalFile] : [this.generalFile, this.repository.ruleFile];
 	}
 
 	/** Returns the current rules. Reads the files again if any of them has changed. */
@@ -112,14 +115,14 @@ export class RuleFiles {
 		return this.loaded.result;
 	}
 
-	/** Returns whether allow rules can be saved for this repository and would then apply. */
-	canSaveRules(): boolean {
-		return this.repository !== undefined && !isSupplied(this.repository);
+	/** Returns the name of the repository, or undefined if allow rules saved in its file wouldn't apply. */
+	getSavableRepositoryName(): string | undefined {
+		return this.repository === undefined || isSupplied(this.repository) ? undefined : path.basename(this.repository.root);
 	}
 
-	/** Adds allow rules to the repository's file. Throws if the file isn't valid, or outside a repository. */
-	saveAllowRules(texts: string[]): void {
-		const { ruleFile } = this.repository!;
+	/** Adds allow rules to a file. Throws if the file isn't valid, or if there's no repository to save them for. */
+	saveAllowRules(texts: string[], scope: RuleScope): void {
+		const ruleFile = scope === "general" ? this.generalFile : this.repository!.ruleFile;
 		const { allow } = readLists(ruleFile);
 		const source = fs.existsSync(ruleFile) ? fs.readFileSync(ruleFile, "utf8") : "{}\n";
 		const lists = { ...JSON.parse(source), allow: [...allow, ...texts] };

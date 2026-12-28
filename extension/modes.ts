@@ -29,7 +29,7 @@ import {
 	type ToolCall,
 } from "./permissions.ts";
 import { askInPi, CYCLE_KEY, type Question } from "./prompt.ts";
-import { RuleFiles } from "./rule-files.ts";
+import { RuleFiles, type RuleScope } from "./rule-files.ts";
 
 const MODE_STATUS_KEY = "ide-diff-mode";
 
@@ -96,21 +96,31 @@ function getCallTitle(cause: AskCause, mode: Mode): string {
 }
 
 /**
- * Returns the question whether a call may run. `call` is shown in full. "always" saves `rulesToSave`, and isn't offered
- * without them.
+ * Returns the question whether a call may run. `call` is shown in full. A `RuleScope` as the answer means yes, and saves
+ * `rulesToSave` there. Without rules, neither is offered. Without `repositoryName`, only "general" is.
  */
-function getCallQuestion(title: string, call: string, rulesToSave: string[] | undefined): Question<"yes" | "always" | "no"> {
-	const always = { answer: "always", label: `Yes, and don't ask again for ${rulesToSave?.join(" and ")}` } as const;
+function getCallQuestion(
+	title: string,
+	call: string,
+	rulesToSave: string[] | undefined,
+	repositoryName: string | undefined,
+): Question<"yes" | "no" | RuleScope> {
+	const answers: Question<"yes" | "no" | RuleScope>["answers"] = [{ answer: "yes", label: "Yes" }];
+	const rules = rulesToSave?.join(" and ");
+	if (rules !== undefined && repositoryName !== undefined) {
+		answers.push({ answer: "repository", label: `Yes, and don't ask again in ${replaceControlCharacters(repositoryName)} for ${rules}` });
+	}
+	answers.push({ answer: "no", label: "No, and tell pi what to do differently (esc)" });
+	if (rules !== undefined) {
+		// The last answer, because it allows the most.
+		answers.push({ answer: "general", label: `Yes, and don't ask again in any repo for ${rules}` });
+	}
 	return {
 		title,
 		// Terminal control characters could hide part of the call.
 		detail: call.split("\n").map(replaceControlCharacters).join("\n"),
-		answers: [
-			{ answer: "yes", label: "Yes" },
-			...(rulesToSave === undefined ? [] : [always]),
-			{ answer: "no", label: "No, and tell pi what to do differently (esc)" },
-		],
-		hint: `1-${rulesToSave === undefined ? 2 : 3} or ↑↓ enter to answer`,
+		answers,
+		hint: `1-${answers.length} or ↑↓ enter to answer`,
 		cancelAnswer: "no",
 	};
 }
@@ -140,9 +150,9 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	/** Saves allow rules. If that fails, tells the user, because the next such call asks again. */
-	function saveRules(rules: string[], ctx: ExtensionContext): void {
+	function saveRules(rules: string[], scope: RuleScope, ctx: ExtensionContext): void {
 		try {
-			ruleFiles.saveAllowRules(rules);
+			ruleFiles.saveAllowRules(rules, scope);
 		} catch (e) {
 			ctx.ui.notify(`${rules.join(" and ")} couldn't be saved: ${(e as Error).message}`, "error");
 		}
@@ -258,17 +268,17 @@ export default function (pi: ExtensionAPI) {
 		}
 		const call = toolName === "bash" ? String(input.command) : `${toolName} ${JSON.stringify(input)}`;
 		// Allow rules count only for questions that manual mode itself asks.
-		const canSave = mode === "manual" && decision.cause === "mode" && ruleFiles.canSaveRules();
+		const canSave = mode === "manual" && decision.cause === "mode";
 		const rulesToSave = canSave ? getRulesToSave(toolCall, ruleFiles.load().rules) : undefined;
-		const question = getCallQuestion(getCallTitle(decision.cause, mode), call, rulesToSave);
+		const question = getCallQuestion(getCallTitle(decision.cause, mode), call, rulesToSave, ruleFiles.getSavableRepositoryName());
 		const dismiss = ctx.signal ?? new AbortController().signal;
 		// Rejecting one call aborts the turn while the calls proposed with it still come through here.
 		const answer = dismiss.aborted ? undefined : await askInPi(ctx, question, dismiss);
 		if (answer === undefined) {
 			return { block: true, reason: "Operation aborted" };
 		}
-		if (answer === "always" && rulesToSave !== undefined) {
-			saveRules(rulesToSave, ctx);
+		if ((answer === "repository" || answer === "general") && rulesToSave !== undefined) {
+			saveRules(rulesToSave, answer, ctx);
 		}
 		if (answer === "no") {
 			ctx.abort();

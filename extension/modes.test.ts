@@ -46,19 +46,19 @@ test("manual mode asks about calls that aren't read-only or allowed", async () =
 });
 
 /** The answer shows each rule in full, because it applies from then on. */
-test("the second answer saves rules, so that the same command runs without a question", async () => {
+test("the second answer saves rules for the repository, so that the same command runs without a question", async () => {
 	execFileSync("git", ["-C", home, "init", "--quiet"]);
 	pi = new MockPi([modes]);
 
 	const running = pi.allows("bash", { command: "npm test && make all" });
 	await pi.nextQuestion();
-	assert.deepEqual(pi.renderPrompt(50).slice(3), [
+	assert.deepEqual(pi.renderPrompt(200).slice(3), [
 		"> 1. Yes",
-		"  2. Yes, and don't ask again for Bash(npm test *)",
-		"and Bash(make all)",
+		`  2. Yes, and don't ask again in ${path.basename(home)} for Bash(npm test *) and Bash(make all)`,
 		"  3. No, and tell pi what to do differently (esc)",
+		"  4. Yes, and don't ask again in any repo for Bash(npm test *) and Bash(make all)",
 		"",
-		"1-3 or ↑↓ enter to answer",
+		"1-4 or ↑↓ enter to answer",
 	]);
 	pi.press("2");
 	assert.equal(await running, true);
@@ -66,6 +66,27 @@ test("the second answer saves rules, so that the same command runs without a que
 	const saved = JSON.parse(fs.readFileSync(path.join(home, ".pi", "permissions.json"), "utf8"));
 	assert.deepEqual(saved, { allow: ["Bash(npm test *)", "Bash(make all)"] });
 	assert.equal(await pi.allows("bash", { command: "make all; npm test -- a" }), true);
+});
+
+/** Outside a repository, only the general file can take a rule. */
+test("the last answer saves rules for every repository, and is offered outside one", async () => {
+	const running = pi.allows("bash", { command: "make all" });
+	await pi.nextQuestion();
+	// The rules have to stay readable in a narrow terminal.
+	assert.deepEqual(pi.renderPrompt(50).slice(3), [
+		"> 1. Yes",
+		"  2. No, and tell pi what to do differently (esc)",
+		"  3. Yes, and don't ask again in any repo for",
+		"Bash(make all)",
+		"",
+		"1-3 or ↑↓ enter to answer",
+	]);
+	pi.press("3");
+	assert.equal(await running, true);
+
+	const saved = JSON.parse(fs.readFileSync(path.join(home, ".pi", "agent", "permissions.json"), "utf8"));
+	assert.deepEqual(saved, { allow: ["Bash(make all)"] });
+	assert.equal(await pi.allows("bash", { command: "make all" }), true);
 });
 
 /** An allow rule wouldn't stop these questions, so saving one isn't offered. */
@@ -82,7 +103,7 @@ test("questions that come from a rule or from plan mode don't offer to save a ru
 		return count;
 	};
 
-	assert.equal(await getAnswerCount("npm install"), 3);
+	assert.equal(await getAnswerCount("npm install"), 4);
 	assert.equal(await getAnswerCount("npm test"), 2);
 	pi.pressShiftTab();
 	assert.equal(await getAnswerCount("npm install"), 2);
