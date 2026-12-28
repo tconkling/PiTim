@@ -9,10 +9,34 @@ import {
 	type WriteOperations,
 } from "@earendil-works/pi-coding-agent";
 import { createTwoFilesPatch, diffLines } from "diff";
-import { truncateToWidth } from "@earendil-works/pi-tui";
+import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import { findIde, type IdeReview, openReview, type ReviewVerdict } from "./ide-client.ts";
+import { isReadOnlyCommand } from "./read-only-bash.ts";
 
 const STATUS_KEY = "ide-diff";
+const MODE_STATUS_KEY = "ide-diff-mode";
+const CYCLE_KEY = "shift+tab";
+
+/** auto applies edits without review, manual reviews each one in the IDE, plan is read-only. */
+type Mode = "auto" | "manual" | "plan";
+
+// In the order that shift+tab cycles through them.
+const MODES: Mode[] = ["auto", "manual", "plan"];
+
+const MODE_LABELS: Record<Mode, string> = {
+	auto: "⏵⏵ auto: edits apply without review",
+	manual: "◆ manual: review edits in the IDE",
+	plan: "⏸ plan: read-only",
+};
+
+/** What the system prompt says about the current mode. Manual mode is the default and needs no note. */
+const MODE_PROMPTS: Partial<Record<Mode, string>> = {
+	auto: "Auto mode is on: edits apply without the user's review.",
+	plan: `Plan mode is active: the user wants a plan, not changes.
+- Explore with read-only tools and commands. The edit and write tools are blocked, and anything not known to be read-only needs the user's approval.
+- Don't work around this, for example by writing files through bash.
+- Ask about unclear requirements, then present a concrete plan and stop. The user leaves plan mode with shift+tab when they want it carried out.`,
+};
 
 /**
  * What happened to one tool call's write, filled in by its operations and read after the tool returns.
@@ -128,18 +152,20 @@ type Choice = "yes" | "always" | "no";
 
 const CHOICES: { choice: Choice; label: string }[] = [
 	{ choice: "yes", label: "Yes" },
-	{ choice: "always", label: "Yes, and don't ask again this session" },
+	{ choice: "always", label: "Yes, and switch to auto mode (shift+tab)" },
 	{ choice: "no", label: "No, and tell pi what to do differently (esc)" },
 ];
 
 /**
- * Asks in pi's editor slot whether to apply the change shown in the IDE: 1-3 picks, arrows and enter select, esc is
- * "no". Resolves undefined when `dismiss` fires, which happens once the user answers in the IDE.
+ * Asks in pi's editor slot whether to apply a change: 1-3 picks, arrows and enter select, esc is "no". `ideName` is the
+ * IDE that also shows the change, if any. Resolves undefined when `dismiss` fires.
  */
-function askInPi(ctx: ExtensionContext, title: string, dismiss: AbortSignal): Promise<Choice | undefined> {
+function askInPi(ctx: ExtensionContext, fileName: string, ideName: string | undefined, dismiss: AbortSignal): Promise<Choice | undefined> {
 	if (ctx.mode !== "tui" || dismiss.aborted) {
 		return new Promise(() => {}); // only the IDE can answer
 	}
+	const title = `Apply this change to ${fileName}?${ideName === undefined ? "" : ` (also open in ${ideName})`}`;
+	const hint = ideName === undefined ? "1-3 or ↑↓ enter to answer" : "1-3 or ↑↓ enter to answer here, or accept/reject in the IDE";
 	return ctx.ui.custom<Choice | undefined>(
 		(tui, theme, keybindings, done) => {
 			let selected = 0;
@@ -153,13 +179,15 @@ function askInPi(ctx: ExtensionContext, title: string, dismiss: AbortSignal): Pr
 							i === selected ? theme.fg("accent", `> ${i + 1}. ${label}`) : `  ${i + 1}. ${label}`,
 						),
 						"",
-						theme.fg("dim", "1-3 or ↑↓ enter to answer here, or accept/reject in the IDE"),
+						theme.fg("dim", hint),
 					];
 					return lines.map((line) => truncateToWidth(line, width));
 				},
 				handleInput(data: string): void {
 					const digit = Number(data);
-					if (digit >= 1 && digit <= CHOICES.length) {
+					if (matchesKey(data, CYCLE_KEY)) {
+						done("always");
+					} else if (digit >= 1 && digit <= CHOICES.length) {
 						done(CHOICES[digit - 1].choice);
 					} else if (keybindings.matches(data, "tui.select.up") || data === "k") {
 						selected = (selected + CHOICES.length - 1) % CHOICES.length;
@@ -181,25 +209,123 @@ function askInPi(ctx: ExtensionContext, title: string, dismiss: AbortSignal): Pr
 }
 
 export default function (pi: ExtensionAPI) {
-	let enabled = true;
+	let mode: Mode = "manual";
 	// Accepts each diff that is waiting for the user, as if they had answered "yes" in its prompt.
 	const acceptOpenDiffs = new Set<() => void>();
+	// Settles when the latest `edit` or `write` call finishes.
+	let lastCall: Promise<void> = Promise.resolve();
+
+	function setMode(next: Mode, ctx: ExtensionContext): void {
+		mode = next;
+		const color = { auto: "warning", manual: "muted", plan: "accent" } as const;
+		ctx.ui.setStatus(MODE_STATUS_KEY, `${ctx.ui.theme.fg(color[mode], MODE_LABELS[mode])}${ctx.ui.theme.fg("dim", ` (${CYCLE_KEY})`)}`);
+	}
 
 	const plainWrite = async (filePath: string, content: string) => {
 		await mkdir(path.dirname(filePath), { recursive: true });
 		await writeFile(filePath, content, "utf-8");
 	};
 
-	function makeWriter(toolCallId: string, signal: AbortSignal | undefined, ctx: ExtensionContext, outcome: WriteOutcome) {
+	/** Switches to auto mode for "always". Stops the turn and throws for "no", so the user can say what to do instead. */
+	function applyChoice(choice: Choice, ctx: ExtensionContext): void {
+		if (choice === "always") {
+			setMode("auto", ctx);
+			acceptOpenDiffs.forEach((accept) => accept());
+			ctx.ui.notify(`Auto mode: edits are applied without review. ${CYCLE_KEY} changes the mode.`, "info");
+		}
+		if (choice === "no") {
+			ctx.abort();
+			throw new Error("The user rejected this change and will tell you what to do differently. The file is unchanged.");
+		}
+	}
+
+	/**
+	 * Writes an accepted change, keeping what was saved to other lines of the file since `base` was read. Throws if both
+	 * changed the same lines.
+	 */
+	async function writeAccepted(filePath: string, base: string, accepted: string, outcome: WriteOutcome): Promise<void> {
+		// The write replaces the whole file, which would erase anything saved to it during the review.
+		const onDisk = await readContents(filePath);
+		const merged = mergeChanges(base, accepted, onDisk);
+		if (merged === undefined) {
+			const name = path.basename(filePath);
+			const patch = createTwoFilesPatch(`${name} (before)`, `${name} (accepted)`, base, accepted, undefined, undefined, { context: 2 });
+			throw new Error(
+				`The user accepted this change, but ${name} changed on disk during the review in the same place. This change was not written. ` +
+					`Read the file again, then propose the accepted change again. Keep the user's wording exactly. This patch is the accepted change:\n${patch}`,
+			);
+		}
+		await plainWrite(filePath, merged);
+		outcome.accepted = accepted;
+		outcome.changedOnDisk = onDisk !== base;
+	}
+
+	/** Runs a tool call. Passes it a promise that settles when the call before it finishes. */
+	async function runInOrder<T>(call: (previousCall: Promise<void>) => Promise<T>): Promise<T> {
+		const previousCall = lastCall;
+		let finish!: () => void;
+		const finished = new Promise<void>((resolve) => (finish = resolve));
+		// A call can finish before an earlier one, so later calls wait for both.
+		lastCall = previousCall.then(() => finished);
+		try {
+			return await call(previousCall);
+		} finally {
+			finish();
+		}
+	}
+
+	/**
+	 * Waits for the user to accept a change that only pi's transcript shows. Asks after `previousCall` settles, so changes
+	 * proposed together are asked about in order. Throws if the user rejects the change or the turn is aborted.
+	 */
+	async function reviewInPi(filePath: string, signal: AbortSignal | undefined, ctx: ExtensionContext, previousCall: Promise<void>): Promise<void> {
+		const dismiss = new AbortController();
+		const dismissPrompt = () => dismiss.abort();
+		try {
+			await previousCall;
+			if (signal?.aborted) {
+				throw new Error("Operation aborted");
+			}
+			// The answer to an earlier change may have switched to auto mode.
+			if (mode !== "auto") {
+				signal?.addEventListener("abort", dismissPrompt, { once: true });
+				acceptOpenDiffs.add(dismissPrompt);
+				const choice = await askInPi(ctx, path.basename(filePath), undefined, dismiss.signal);
+				if (signal?.aborted) {
+					throw new Error("Operation aborted");
+				}
+				// Without an abort, only a switch to auto mode dismisses the prompt, and that accepts the change.
+				applyChoice(choice ?? "yes", ctx);
+			}
+		} finally {
+			signal?.removeEventListener("abort", dismissPrompt);
+			acceptOpenDiffs.delete(dismissPrompt);
+		}
+	}
+
+	function makeWriter(
+		toolCallId: string,
+		signal: AbortSignal | undefined,
+		ctx: ExtensionContext,
+		outcome: WriteOutcome,
+		previousCall: Promise<void>,
+	) {
 		return async (filePath: string, content: string) => {
 			outcome.filePath = filePath;
 			outcome.proposed = content;
-			const ide = enabled ? findIde(filePath) : undefined;
-			if (!ide) {
+			const needsReview = mode !== "auto";
+			const ide = needsReview ? findIde(filePath) : undefined;
+			// Without an IDE or a terminal UI, nobody can answer.
+			if (!needsReview || (!ide && ctx.mode !== "tui")) {
 				await plainWrite(filePath, content);
 				return;
 			}
 			const base = await readContents(filePath);
+			if (!ide) {
+				await reviewInPi(filePath, signal, ctx, previousCall);
+				await writeAccepted(filePath, base, content, outcome);
+				return;
+			}
 			const tabName = `[pi] ${path.basename(filePath)} (${toolCallId.slice(-4)})`;
 			ctx.ui.setStatus(STATUS_KEY, `awaiting review in ${ide.ideName}: ${path.basename(filePath)}`);
 			try {
@@ -212,8 +338,16 @@ export default function (pi: ExtensionAPI) {
 					if (signal?.aborted) {
 						throw e;
 					}
-					ctx.ui.notify(`IDE review failed (${(e as Error).message}); writing ${path.basename(filePath)} directly`, "warning");
-					await plainWrite(filePath, content);
+					const failure = `IDE review failed (${(e as Error).message})`;
+					if (ctx.mode !== "tui") {
+						ctx.ui.notify(`${failure}; writing ${path.basename(filePath)} directly`, "warning");
+						await plainWrite(filePath, content);
+						return;
+					}
+					ctx.ui.notify(`${failure}. Answer in pi instead.`, "warning");
+					ctx.ui.setStatus(STATUS_KEY, undefined);
+					await reviewInPi(filePath, signal, ctx, previousCall);
+					await writeAccepted(filePath, base, content, outcome);
 					return;
 				}
 
@@ -239,13 +373,13 @@ export default function (pi: ExtensionAPI) {
 				let acceptDiff!: () => void;
 				const acceptedForSession = new Promise<Choice>((resolve) => (acceptDiff = () => resolve("yes")));
 				acceptOpenDiffs.add(acceptDiff);
-				if (!enabled) {
-					acceptDiff(); // review was turned off while this diff was opening
+				if (mode === "auto") {
+					acceptDiff(); // the user switched to auto while this diff was opening
 				}
 				signal?.addEventListener("abort", onAbort, { once: true });
 				let verdict: ReviewVerdict;
 				try {
-					const asked = askInPi(ctx, `Apply this change to ${path.basename(filePath)}? (also open in ${ide.ideName})`, dismiss.signal);
+					const asked = askInPi(ctx, path.basename(filePath), ide.ideName, dismiss.signal);
 					const first = await Promise.race([verdictInIde, asked, acceptedForSession]);
 					dismiss.abort();
 					if (signal?.aborted) {
@@ -276,15 +410,8 @@ export default function (pi: ExtensionAPI) {
 					acceptOpenDiffs.delete(acceptDiff);
 					dismiss.abort();
 				}
-				if (choice === "always") {
-					enabled = false;
-					acceptOpenDiffs.forEach((accept) => accept());
-					ctx.ui.notify("Edits are applied without review for the rest of this session. /ide-diff on turns review back on.", "info");
-				}
-				if (choice === "no") {
-					// Like Claude Code: stop the turn so the user can say what to do instead.
-					ctx.abort();
-					throw new Error("The user rejected this change and will tell you what to do differently. The file is unchanged.");
+				if (choice !== undefined) {
+					applyChoice(choice, ctx);
 				}
 				if (verdict.kind === "rejected") {
 					throw new Error("The user rejected this change in the IDE diff viewer. The file is unchanged.");
@@ -292,21 +419,7 @@ export default function (pi: ExtensionAPI) {
 				if (verdict.kind === "closed") {
 					throw new Error(`The user closed the IDE diff without accepting it (${verdict.detail}). The file is unchanged.`);
 				}
-				const accepted = restoreEncoding(verdict.contents, content);
-				// The write replaces the whole file, which would erase anything saved to it during the review.
-				const onDisk = await readContents(filePath);
-				const merged = mergeChanges(base, accepted, onDisk);
-				if (merged === undefined) {
-					const name = path.basename(filePath);
-					const patch = createTwoFilesPatch(`${name} (before)`, `${name} (accepted)`, base, accepted, undefined, undefined, { context: 2 });
-					throw new Error(
-						`The user accepted this change, but ${name} changed on disk during the review in the same place. This change was not written. ` +
-							`Read the file again, then propose the accepted change again. Keep the user's wording exactly. This patch is the accepted change:\n${patch}`,
-					);
-				}
-				await plainWrite(filePath, merged);
-				outcome.accepted = accepted;
-				outcome.changedOnDisk = onDisk !== base;
+				await writeAccepted(filePath, base, restoreEncoding(verdict.contents, content), outcome);
 			} finally {
 				ctx.ui.setStatus(STATUS_KEY, undefined);
 			}
@@ -342,12 +455,14 @@ export default function (pi: ExtensionAPI) {
 		...baseEdit,
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			const outcome: WriteOutcome = {};
-			const operations: EditOperations = {
-				readFile: (p) => readFile(p),
-				access: (p) => access(p),
-				writeFile: makeWriter(toolCallId, signal, ctx, outcome),
-			};
-			const result = await createEditToolDefinition(cwd, { operations }).execute(toolCallId, params, signal, onUpdate, ctx);
+			const result = await runInOrder((previousCall) => {
+				const operations: EditOperations = {
+					readFile: (p) => readFile(p),
+					access: (p) => access(p),
+					writeFile: makeWriter(toolCallId, signal, ctx, outcome, previousCall),
+				};
+				return createEditToolDefinition(cwd, { operations }).execute(toolCallId, params, signal, onUpdate, ctx);
+			});
 			const note = getReviewNote(outcome);
 			return note ? { ...result, content: [...result.content, { type: "text", text: note }] } : result;
 		},
@@ -357,27 +472,72 @@ export default function (pi: ExtensionAPI) {
 		...baseWrite,
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			const outcome: WriteOutcome = {};
-			const operations: WriteOperations = {
-				// The writer creates directories after the user accepts, so a rejected new file leaves none behind.
-				mkdir: async () => {},
-				writeFile: makeWriter(toolCallId, signal, ctx, outcome),
-			};
-			const result = await createWriteToolDefinition(cwd, { operations }).execute(toolCallId, params, signal, onUpdate, ctx);
+			const result = await runInOrder((previousCall) => {
+				const operations: WriteOperations = {
+					// The writer creates directories after the user accepts, so a rejected new file leaves none behind.
+					mkdir: async () => {},
+					writeFile: makeWriter(toolCallId, signal, ctx, outcome, previousCall),
+				};
+				return createWriteToolDefinition(cwd, { operations }).execute(toolCallId, params, signal, onUpdate, ctx);
+			});
 			const note = getReviewNote(outcome);
 			return note ? { ...result, content: [...result.content, { type: "text", text: note }] } : result;
 		},
 	});
 
+	pi.registerShortcut(CYCLE_KEY, {
+		description: "Cycle auto, manual and plan mode",
+		handler: (ctx) => setMode(MODES[(MODES.indexOf(mode) + 1) % MODES.length], ctx),
+	});
+
+	pi.on("session_start", (_event, ctx) => setMode(mode, ctx));
+
+	// Pi sends the model only the difference when this section appears or disappears.
+	pi.on("before_agent_start", (event) => {
+		const prompt = MODE_PROMPTS[mode];
+		if (prompt !== undefined) {
+			(event.systemPromptOptions.sections ??= {}).edit_mode = prompt;
+		} else {
+			delete event.systemPromptOptions.sections?.edit_mode;
+		}
+	});
+
+	// Checked per call, so that switching to plan mode also stops a running turn from making changes.
+	pi.on("tool_call", async (event, ctx) => {
+		if (mode !== "plan") {
+			return;
+		}
+		const { toolName } = event;
+		if (toolName === "edit" || toolName === "write") {
+			return { block: true, reason: "Plan mode is active, so files can't be changed. Present your plan instead." };
+		}
+		// Codemode scripts change things only through other tools, and each of those calls comes through here.
+		if (["read", "grep", "find", "ls", "codemode"].includes(toolName)) {
+			return;
+		}
+		if (toolName === "bash" && isReadOnlyCommand(String(event.input.command))) {
+			return;
+		}
+		if (pi.getAllTools().find((tool) => tool.name === toolName)?.annotations?.readOnlyHint) {
+			return;
+		}
+		const detail = toolName === "bash" ? String(event.input.command) : `${toolName} ${JSON.stringify(event.input)}`;
+		if (ctx.hasUI && (await ctx.ui.confirm("Plan mode: allow this call? It may not be read-only.", detail))) {
+			return;
+		}
+		return { block: true, reason: "Plan mode is active, and this call isn't known to be read-only. The user didn't approve it." };
+	});
+
 	pi.registerCommand("ide-diff", {
-		description: "Review edits in the IDE diff viewer: on, off, or show status",
+		description: "Review edits in the IDE diff viewer: on (manual mode), off (auto mode), or show status",
 		handler: async (args, ctx) => {
 			const arg = args.trim();
 			if (arg === "on" || arg === "off") {
-				enabled = arg === "on";
+				setMode(arg === "on" ? "manual" : "auto", ctx);
 			}
 			const ide = findIde(ctx.cwd);
 			const where = ide ? `${ide.ideName} on port ${ide.port}` : "no IDE found for this directory";
-			ctx.ui.notify(`IDE diff review ${enabled ? "on" : "off"}: ${where}`, "info");
+			ctx.ui.notify(`${MODE_LABELS[mode]}. IDE: ${where}`, "info");
 		},
 	});
 }

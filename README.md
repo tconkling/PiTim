@@ -20,11 +20,23 @@ Run `npm install` in this directory once, then:
 pi -e path/to/PiJetBrainsDiff
 ```
 
-or add the directory to `extensions` in `~/.pi/agent/settings.json`. `/ide-diff` reports which IDE window is in use; `/ide-diff off` and `/ide-diff on` toggle review for the session.
+or add the directory to `extensions` in `~/.pi/agent/settings.json`. `/ide-diff` reports which IDE window is in use; `/ide-diff off` and `/ide-diff on` switch to auto and manual mode.
 
-Answer a diff in the IDE or in pi's prompt, whichever is closer. In pi, 1 accepts, 2 accepts this and every other open diff and turns review off for the session, and 3 or Esc rejects and stops the turn so you can say what to do instead.
+Shift+Tab cycles through three modes, shown in the footer. Each session starts in manual mode.
 
-Edits are written directly, as they would be without the extension, when no IDE window's project holds the file or the IDE can't be reached.
+- **auto**: edits are written without review.
+- **manual**: each edit is reviewed, in the IDE or in the terminal.
+- **plan**: read-only. `edit` and `write` are blocked. Bash commands and other tools that aren't known to be read-only ask first.
+
+Pi reserves Shift+Tab for cycling the thinking level, and skips the extension's shortcut until you move that in `~/.pi/agent/keybindings.json`:
+
+```json
+{ "app.thinking.cycle": "alt+t" }
+```
+
+Answer a diff in the IDE or in pi's prompt, whichever is closer. In pi, 1 accepts, 2 or Shift+Tab accepts this and every other open diff and switches to auto mode, and 3 or Esc rejects and stops the turn so you can say what to do instead.
+
+When no IDE window's project holds the file, or the IDE can't be reached, pi asks the same question in the terminal, below the change in the transcript. Without a terminal UI (such as `pi -p`), those edits are written directly.
 
 ## How it works
 

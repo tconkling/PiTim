@@ -60,6 +60,11 @@ export class MockIde {
 		this.frozen = true;
 	}
 
+	/** Refuses new connections while the lock file still exists, as after the IDE was killed. */
+	refuseConnections(): void {
+		this.server.close();
+	}
+
 	stop(): void {
 		fs.rmSync(this.lockFile, { force: true });
 		this.crash();

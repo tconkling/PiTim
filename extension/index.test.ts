@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { MockIde } from "./mock-ide.ts";
+import { isReadOnlyCommand } from "./read-only-bash.ts";
 
 // The extension resolves its lock directory from the home directory when it's imported.
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-diff-test-"));
@@ -31,23 +32,40 @@ after(() => fs.rmSync(home, { recursive: true, force: true }));
 /** pi with only this extension loaded, and a user who can press keys in its prompt. */
 class MockPi {
 	turnAborted = false;
+	allowInPlanMode = false;
 	private readonly tools = new Map<string, any>();
-	private prompt: { handleInput(key: string): void } | undefined;
+	private readonly handlers = new Map<string, Function>();
+	private cycleMode!: (ctx: any) => void;
+	private prompt: { handleInput(key: string): void; render(width: number): string[] } | undefined;
 	private readonly ctx = {
 		mode: "tui",
+		hasUI: true,
 		abort: () => (this.turnAborted = true),
 		ui: {
 			setStatus() {},
 			notify() {},
+			theme: { fg: (_color: string, text: string) => text },
+			confirm: async () => this.allowInPlanMode,
 			custom: (createPrompt: Function) =>
 				new Promise((resolve) => {
-					this.prompt = createPrompt({ requestRender() {} }, {}, { matches: () => false }, resolve);
+					const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
+					const close = (answer: unknown) => {
+						this.prompt = undefined;
+						resolve(answer);
+					};
+					this.prompt = createPrompt({ requestRender() {} }, theme, { matches: () => false }, close);
 				}),
 		},
 	};
 
 	constructor() {
-		extension({ registerTool: (tool: any) => this.tools.set(tool.name, tool), registerCommand() {} } as any);
+		extension({
+			registerTool: (tool: any) => this.tools.set(tool.name, tool),
+			registerCommand() {},
+			registerShortcut: (_key: string, { handler }: any) => (this.cycleMode = handler),
+			on: (event: string, handler: Function) => this.handlers.set(event, handler),
+			getAllTools: () => [{ name: "docs_search", annotations: { readOnlyHint: true } }, { name: "docs_update" }],
+		} as any);
 	}
 
 	/** Runs pi's `write` tool and returns the text the model gets back. */
@@ -58,6 +76,33 @@ class MockPi {
 	/** Runs pi's `edit` tool and returns the text the model gets back. */
 	edit(filePath: string, oldText: string, newText: string): Promise<string> {
 		return this.run("edit", { path: filePath, edits: [{ oldText, newText }] });
+	}
+
+	/** Presses shift+tab in the editor: manual, plan, auto, manual. */
+	pressShiftTab(): void {
+		this.cycleMode(this.ctx);
+	}
+
+	/** Returns whether pi may run a tool call. */
+	async allows(toolName: string, input: object = {}): Promise<boolean> {
+		return !(await this.handlers.get("tool_call")!({ toolName, input }, this.ctx))?.block;
+	}
+
+	/** Returns the prompt sections of a run started now, given those of the previous one. */
+	startRun(sections: Record<string, string> = {}): Record<string, string> {
+		this.handlers.get("before_agent_start")!({ systemPromptOptions: { sections } }, this.ctx);
+		return sections;
+	}
+
+	/** Makes pi run without a terminal UI, as `pi -p` does. */
+	removeTerminal(): void {
+		this.ctx.mode = "print";
+	}
+
+	/** Returns the question pi is asking, waiting for it if necessary. */
+	async nextQuestion(): Promise<string> {
+		await waitUntil("pi to ask a question", () => this.prompt !== undefined);
+		return this.prompt!.render(200)[0];
 	}
 
 	press(key: string): void {
@@ -234,6 +279,89 @@ test("accepting for the session accepts the other open diffs", async () => {
 	assert.equal(fs.readFileSync(second, "utf8"), "second proposal\n");
 });
 
+/** As in Claude Code, shift+tab in the prompt accepts the change and the ones after it. */
+test("shift+tab in the prompt accepts the diff and switches to auto mode", async () => {
+	const file = createFile("a.txt", "old\n");
+	const firstWrite = pi.write(file, "first\n");
+	await ide.nextDiff();
+	pi.press("\x1b[Z");
+	await firstWrite;
+
+	await pi.write(file, "second\n");
+
+	assert.equal(fs.readFileSync(file, "utf8"), "second\n");
+});
+
+test("shift+tab cycles from manual to plan, auto and back to manual", async () => {
+	const file = createFile("a.txt", "old\n");
+
+	pi.pressShiftTab();
+	assert.equal(await pi.allows("write"), false);
+	pi.pressShiftTab();
+	assert.equal(await pi.allows("write"), true);
+	await pi.write(file, "auto\n");
+	assert.equal(fs.readFileSync(file, "utf8"), "auto\n");
+	pi.pressShiftTab();
+	const writing = pi.write(file, "manual\n");
+	(await ide.nextDiff()).accept();
+	await writing;
+});
+
+/** The model can't see the footer, so the system prompt says when plan or auto mode is on. */
+test("the system prompt describes plan and auto mode while they're on", () => {
+	pi.pressShiftTab();
+	const sections = pi.startRun();
+	assert.match(sections.edit_mode, /^Plan mode is active/);
+	pi.pressShiftTab();
+	assert.deepEqual(pi.startRun(sections), { edit_mode: "Auto mode is on: edits apply without the user's review." });
+	pi.pressShiftTab();
+	assert.deepEqual(pi.startRun(sections), {});
+});
+
+test("plan mode asks before running tools that aren't known to be read-only", async () => {
+	pi.pressShiftTab();
+	assert.equal(await pi.allows("read"), true);
+	assert.equal(await pi.allows("docs_search"), true);
+	assert.equal(await pi.allows("docs_update"), false);
+	assert.equal(await pi.allows("bash", { command: "git status" }), true);
+	assert.equal(await pi.allows("bash", { command: "npm test" }), false);
+	pi.allowInPlanMode = true;
+	assert.equal(await pi.allows("bash", { command: "npm test" }), true);
+	assert.equal(await pi.allows("write"), false);
+});
+
+test("only commands that can't write count as read-only", () => {
+	for (const command of [
+		"ls -la 2>/dev/null | head -5",
+		"cd src && rg 'a|b;c' . 2>&1",
+		"git -C /tmp log --oneline; git diff",
+		"sed -n 1,20p a.txt",
+		"find . -name '*.ts'",
+	]) {
+		assert.equal(isReadOnlyCommand(command), true, command);
+	}
+	for (const command of [
+		"",
+		"echo hi > a.txt",
+		"echo hi >/dev/null2",
+		"cat $(rm a)",
+		'echo "`rm a`"',
+		"ls; rm a",
+		"ls\nrm a",
+		"ls & rm a",
+		"find . -delete",
+		"find . -exec rm {} +",
+		"sed -i s/a/b/ a.txt",
+		"sed -n 1p -i a.txt",
+		"git branch -D main",
+		"git diff --output=a.txt",
+		"env rm a",
+		"FOO=1 rm a",
+	]) {
+		assert.equal(isReadOnlyCommand(command), false, command);
+	}
+});
+
 /** Esc in pi cancels the change and closes its diff. */
 test("aborting the turn closes the diff and leaves the file unchanged", async () => {
 	const file = createFile("a.txt", "old\n");
@@ -311,6 +439,88 @@ test("an accepted change isn't written when the IDE crashes before returning the
 			"The user accepted this change, but the IDE disconnected before returning their edits. The file is unchanged. Propose the change again.",
 	});
 	assert.equal(fs.readFileSync(file, "utf8"), "old\n");
+});
+
+/** When no IDE has the file open in a project, the change waits for an answer in the terminal. */
+test("a change outside every IDE project is written after the user accepts it in pi", async () => {
+	ide.stop();
+	const file = createFile("a.txt", "old\n");
+
+	const writing = pi.write(file, "proposed\n");
+	assert.equal(await pi.nextQuestion(), "Apply this change to a.txt?");
+	assert.equal(fs.readFileSync(file, "utf8"), "old\n");
+	pi.press(YES);
+
+	await writing;
+	assert.equal(fs.readFileSync(file, "utf8"), "proposed\n");
+});
+
+/** "No" in the terminal keeps the file and stops the turn, as it does when an IDE shows the diff. */
+test("rejecting a change outside every IDE project leaves the file unchanged and stops the turn", async () => {
+	ide.stop();
+	const file = createFile("a.txt", "old\n");
+
+	const writing = pi.write(file, "proposed\n");
+	await pi.nextQuestion();
+	pi.press(NO);
+
+	await assert.rejects(writing, { message: "The user rejected this change and will tell you what to do differently. The file is unchanged." });
+	assert.equal(fs.readFileSync(file, "utf8"), "old\n");
+	assert.equal(pi.turnAborted, true);
+});
+
+/** Changes proposed together are asked about in order, and switching to auto mode accepts the ones still waiting. */
+test("changes outside every IDE project are asked about one at a time", async () => {
+	ide.stop();
+	const files = ["first.txt", "second.txt", "third.txt"].map((name) => createFile(name, "old\n"));
+
+	const writes = files.map((file) => pi.write(file, "proposed\n"));
+	assert.equal(await pi.nextQuestion(), "Apply this change to first.txt?");
+	pi.press(YES);
+	assert.equal(await pi.nextQuestion(), "Apply this change to second.txt?");
+	pi.press(YES_FOR_SESSION);
+	await Promise.all(writes);
+
+	assert.deepEqual(files.map((file) => fs.readFileSync(file, "utf8")), ["proposed\n", "proposed\n", "proposed\n"]);
+});
+
+/** Aborting the turn closes the question in the terminal without writing the change. */
+test("aborting the turn leaves a file outside every IDE project unchanged", async () => {
+	ide.stop();
+	const file = createFile("a.txt", "old\n");
+	const turn = new AbortController();
+
+	const writing = pi.write(file, "proposed\n", turn.signal);
+	await pi.nextQuestion();
+	turn.abort();
+
+	await assert.rejects(writing, { message: "Operation aborted" });
+	assert.equal(fs.readFileSync(file, "utf8"), "old\n");
+});
+
+/** An IDE that can't be reached doesn't count as approval. */
+test("a change needs an answer in pi when the IDE refuses the connection", async () => {
+	ide.refuseConnections();
+	const file = createFile("a.txt", "old\n");
+
+	const writing = pi.write(file, "proposed\n");
+	assert.equal(await pi.nextQuestion(), "Apply this change to a.txt?");
+	assert.equal(fs.readFileSync(file, "utf8"), "old\n");
+	pi.press(YES);
+
+	await writing;
+	assert.equal(fs.readFileSync(file, "utf8"), "proposed\n");
+});
+
+/** Without an IDE or a terminal UI nobody can answer, so the change is written directly. */
+test("a change outside every IDE project is written directly without a terminal UI", async () => {
+	ide.stop();
+	pi.removeTerminal();
+	const file = createFile("a.txt", "old\n");
+
+	await pi.write(file, "proposed\n");
+
+	assert.equal(fs.readFileSync(file, "utf8"), "proposed\n");
 });
 
 /** With nested projects open, a file is reviewed in the window of the innermost one. */
