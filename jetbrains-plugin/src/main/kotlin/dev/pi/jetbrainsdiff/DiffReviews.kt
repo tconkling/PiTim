@@ -52,11 +52,12 @@ private val LOG = logger<DiffReviews>()
  * One diff waiting for the user. [verdict] completes with the tool's text contents: `FILE_SAVED` and the final
  * contents, or `DIFF_REJECTED`.
  */
-class Review internal constructor(val tabName: String) {
+class Review internal constructor(val tabName: String, val reviewedPath: String) {
     val verdict = CompletableFuture<List<String>>()
 
     // EDT only.
     internal var file: ChainDiffVirtualFile? = null
+    internal var currentDocument: Document? = null
     internal var document: Document? = null
 
     /**
@@ -123,8 +124,15 @@ class DiffReviews(private val project: Project) : Disposable {
     val frame: JFrame?
         get() = WindowManager.getInstance().getFrame(project)
 
+    /**
+     * Returns the path of the file under review in the open diff that shows `document` on either side, or null if no
+     * diff does. EDT only.
+     */
+    fun getReviewedPath(document: Document): String? =
+        pending.values.firstOrNull { it.currentDocument === document || it.document === document }?.reviewedPath
+
     fun open(oldPath: String, newPath: String, contents: String, tabName: String): Review {
-        val review = Review(tabName)
+        val review = Review(tabName, newPath)
         ApplicationManager.getApplication().executeOnPooledThread {
             try {
                 // Refresh off the EDT, so a file pi just created or changed is current.
@@ -226,6 +234,7 @@ class DiffReviews(private val project: Project) : Disposable {
 
         val diffFile = ChainDiffVirtualFile(chain, review.tabName)
         review.file = diffFile
+        review.currentDocument = left.document
         review.document = right.document
         pending[review.tabName] = review
 

@@ -6,13 +6,20 @@ import com.intellij.diff.chains.SimpleDiffRequestChain
 import com.intellij.diff.contents.DocumentContent
 import com.intellij.diff.editor.ChainDiffVirtualFile
 import com.intellij.diff.requests.ContentDiffRequest
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.command.undo.UndoManager
+import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.impl.text.TextEditorProvider
 import com.intellij.openapi.project.ex.ProjectManagerEx
 import com.intellij.openapi.util.Disposer
+import com.intellij.testFramework.LightVirtualFile
+import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.fileEditorManagerFixture
 import com.intellij.testFramework.junit5.fixture.projectFixture
@@ -282,6 +289,49 @@ class IdeServerTest {
         }
     }
 
+    /**
+     * In a diff, "Send to Claude Code" mentions the file under review. It leaves out the selected lines, because the
+     * proposal's line numbers don't match the file on disk.
+     */
+    @Test
+    fun `sending from a diff mentions the file under review`() {
+        val file = createFile("mentioned.txt", "old\n")
+        pi.openDiff(file, "proposed\n", "tab")
+        val rightSide = (waitForDiff("tab").contents[1] as DocumentContent).document
+        waitUntil("the proposal's editor") { runInEdtAndGet { EditorFactory.getInstance().getEditors(rightSide, project).isNotEmpty() } }
+
+        TestClient(server, Flavor.CLAUDE).use { claude ->
+            waitUntil("the agent to connect") { server.endpoint(Flavor.CLAUDE)!!.hasClients }
+            runInEdtAndWait {
+                val editor = EditorFactory.getInstance().getEditors(rightSide, project).single()
+                editor.selectionModel.setSelection(0, rightSide.textLength)
+                SendToClaudeAction().actionPerformed(createActionEvent(editor))
+            }
+
+            val mention = generateSequence { claude.nextNotification() }.first { it.get("method").asString == "at_mentioned" }
+            assertEquals(JsonParser.parseString("""{ "filePath": "$file" }"""), mention.get("params"))
+        }
+    }
+
+    /** Claude Code can only read files on disk, so "Send to Claude Code" is disabled for a file that exists only in memory. */
+    @Test
+    fun `sending is disabled for an in-memory file`() {
+        TestClient(server, Flavor.CLAUDE).use {
+            waitUntil("the agent to connect") { server.endpoint(Flavor.CLAUDE)!!.hasClients }
+            runInEdtAndWait {
+                val document = FileDocumentManager.getInstance().getDocument(LightVirtualFile("memory.txt", "text\n"))!!
+                val editor = EditorFactory.getInstance().createEditor(document, project)
+                try {
+                    val event = createActionEvent(editor)
+                    SendToClaudeAction().update(event)
+                    assertFalse(event.presentation.isEnabled)
+                } finally {
+                    EditorFactory.getInstance().releaseEditor(editor)
+                }
+            }
+        }
+    }
+
     /** Messages are sent from the UI thread, so sending returns even if the agent has stopped reading its socket. */
     @Test
     fun `sending to an agent that has stopped reading returns`() {
@@ -361,6 +411,11 @@ class IdeServerTest {
     }
 
     private fun createFile(name: String, contents: String): Path = Files.writeString(projectDir.resolve(name), contents)
+
+    /** Returns the event of an action invoked in [editor]. */
+    private fun createActionEvent(editor: Editor): AnActionEvent = TestActionEvent.createTestEvent(
+        SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project).add(CommonDataKeys.EDITOR, editor).build(),
+    )
 
     private fun openTabs(): List<String> = runInEdtAndGet { editors.openFiles.map { it.name } }
 
