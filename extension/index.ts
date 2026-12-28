@@ -8,7 +8,7 @@ import {
 	type ExtensionContext,
 	type WriteOperations,
 } from "@earendil-works/pi-coding-agent";
-import { createTwoFilesPatch } from "diff";
+import { createTwoFilesPatch, diffLines } from "diff";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { findIde, type IdeReview, openReview, type ReviewVerdict } from "./ide-client.ts";
 
@@ -22,8 +22,10 @@ interface WriteOutcome {
 	filePath?: string;
 	// Contents the tool proposed.
 	proposed?: string;
-	// Contents written after review; differs from `proposed` when the user edited the diff.
-	written?: string;
+	// Contents the user accepted; differs from `proposed` when the user edited the diff. Absent without a review.
+	accepted?: string;
+	// Whether the file changed on disk between opening the diff and accepting it.
+	changedOnDisk?: boolean;
 }
 
 function normalizeEol(text: string): string {
@@ -46,6 +48,69 @@ function restoreEncoding(returned: string, proposed: string): string {
 		result = result.replace(/\n/g, "\r\n");
 	}
 	return result;
+}
+
+/** Returns the file's text, or an empty string if the file doesn't exist. */
+async function readContents(filePath: string): Promise<string> {
+	try {
+		return await readFile(filePath, "utf-8");
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code === "ENOENT") {
+			return "";
+		}
+		throw e;
+	}
+}
+
+/** A replacement of the whole lines between two character offsets. */
+interface LineEdit {
+	start: number;
+	end: number;
+	replacement: string;
+}
+
+/** Returns the edits that turn `before` into `after`, in order, with at least one unchanged line between them. */
+function getLineEdits(before: string, after: string): LineEdit[] {
+	const edits: LineEdit[] = [];
+	let offset = 0;
+	let edit: LineEdit | undefined;
+	for (const change of diffLines(before, after)) {
+		if (!change.added && !change.removed) {
+			offset += change.value.length;
+			edit = undefined;
+			continue;
+		}
+		if (!edit) {
+			edit = { start: offset, end: offset, replacement: "" };
+			edits.push(edit);
+		}
+		if (change.removed) {
+			offset += change.value.length;
+			edit.end = offset;
+		} else {
+			edit.replacement += change.value;
+		}
+	}
+	return edits;
+}
+
+/**
+ * Returns `base` with the changes from both `accepted` and `onDisk`, or undefined when they changed the same or
+ * adjacent lines.
+ */
+function mergeChanges(base: string, accepted: string, onDisk: string): string | undefined {
+	const edits = [...getLineEdits(base, accepted), ...getLineEdits(base, onDisk)].sort((a, b) => a.start - b.start);
+	let merged = "";
+	let previousEdit: LineEdit | undefined;
+	for (const edit of edits) {
+		// Edits from one side never touch each other, so two that touch come from different sides.
+		if (previousEdit && edit.start <= previousEdit.end) {
+			return undefined;
+		}
+		merged += base.slice(previousEdit?.end ?? 0, edit.start) + edit.replacement;
+		previousEdit = edit;
+	}
+	return merged + base.slice(previousEdit?.end ?? 0);
 }
 
 type Choice = "yes" | "always" | "no";
@@ -119,9 +184,9 @@ export default function (pi: ExtensionAPI) {
 			const ide = enabled ? findIde(filePath) : undefined;
 			if (!ide) {
 				await plainWrite(filePath, content);
-				outcome.written = content;
 				return;
 			}
+			const base = await readContents(filePath);
 			const tabName = `[pi] ${path.basename(filePath)} (${toolCallId.slice(-4)})`;
 			ctx.ui.setStatus(STATUS_KEY, `awaiting review in ${ide.ideName}: ${path.basename(filePath)}`);
 			try {
@@ -136,7 +201,6 @@ export default function (pi: ExtensionAPI) {
 					}
 					ctx.ui.notify(`IDE review failed (${(e as Error).message}); writing ${path.basename(filePath)} directly`, "warning");
 					await plainWrite(filePath, content);
-					outcome.written = content;
 					return;
 				}
 
@@ -189,27 +253,46 @@ export default function (pi: ExtensionAPI) {
 				if (verdict.kind === "closed") {
 					throw new Error(`The user closed the IDE diff without accepting it (${verdict.detail}). The file is unchanged.`);
 				}
-				const final = restoreEncoding(verdict.contents, content);
-				await plainWrite(filePath, final);
-				outcome.written = final;
+				const accepted = restoreEncoding(verdict.contents, content);
+				// The write replaces the whole file, which would erase anything saved to it during the review.
+				const onDisk = await readContents(filePath);
+				const merged = mergeChanges(base, accepted, onDisk);
+				if (merged === undefined) {
+					const name = path.basename(filePath);
+					const patch = createTwoFilesPatch(`${name} (before)`, `${name} (accepted)`, base, accepted, undefined, undefined, { context: 2 });
+					throw new Error(
+						`The user accepted this change, but ${name} changed on disk during the review in the same place. This change was not written. ` +
+							`Read the file again, then propose the accepted change again. Keep the user's wording exactly. This patch is the accepted change:\n${patch}`,
+					);
+				}
+				await plainWrite(filePath, merged);
+				outcome.accepted = accepted;
+				outcome.changedOnDisk = onDisk !== base;
 			} finally {
 				ctx.ui.setStatus(STATUS_KEY, undefined);
 			}
 		};
 	}
 
-	function userEditNote(outcome: WriteOutcome): string | undefined {
-		if (outcome.written === undefined || outcome.proposed === undefined || outcome.filePath === undefined) {
-			return undefined;
-		}
-		const before = normalizeEol(outcome.proposed.replace(/^\uFEFF/, ""));
-		const after = normalizeEol(outcome.written.replace(/^\uFEFF/, ""));
-		if (before === after) {
+	/** Returns what the model needs to know about the review: the user's edits, and whether the file changed on disk. */
+	function getReviewNote(outcome: WriteOutcome): string | undefined {
+		if (outcome.accepted === undefined || outcome.proposed === undefined || outcome.filePath === undefined) {
 			return undefined;
 		}
 		const name = path.basename(outcome.filePath);
-		const patch = createTwoFilesPatch(`${name} (proposed)`, `${name} (accepted)`, before, after, undefined, undefined, { context: 2 });
-		return `The user edited your change in the IDE before accepting it. This patch takes your proposal to what is now on disk:\n${patch}`;
+		const notes: string[] = [];
+		const before = normalizeEol(outcome.proposed.replace(/^\uFEFF/, ""));
+		const after = normalizeEol(outcome.accepted.replace(/^\uFEFF/, ""));
+		if (before !== after) {
+			const patch = createTwoFilesPatch(`${name} (proposed)`, `${name} (accepted)`, before, after, undefined, undefined, { context: 2 });
+			notes.push(`The user edited your change in the IDE before accepting it. This patch takes your proposal to what the user accepted:\n${patch}`);
+		}
+		if (outcome.changedOnDisk) {
+			notes.push(
+				`${name} also changed on disk during the review. Those changes were kept, and the accepted change was applied to them. Read the file again before you edit it.`,
+			);
+		}
+		return notes.length > 0 ? notes.join("\n") : undefined;
 	}
 
 	const cwd = process.cwd();
@@ -226,7 +309,7 @@ export default function (pi: ExtensionAPI) {
 				writeFile: makeWriter(toolCallId, signal, ctx, outcome),
 			};
 			const result = await createEditToolDefinition(cwd, { operations }).execute(toolCallId, params, signal, onUpdate, ctx);
-			const note = userEditNote(outcome);
+			const note = getReviewNote(outcome);
 			return note ? { ...result, content: [...result.content, { type: "text", text: note }] } : result;
 		},
 	});
@@ -241,7 +324,7 @@ export default function (pi: ExtensionAPI) {
 				writeFile: makeWriter(toolCallId, signal, ctx, outcome),
 			};
 			const result = await createWriteToolDefinition(cwd, { operations }).execute(toolCallId, params, signal, onUpdate, ctx);
-			const note = userEditNote(outcome);
+			const note = getReviewNote(outcome);
 			return note ? { ...result, content: [...result.content, { type: "text", text: note }] } : result;
 		},
 	});

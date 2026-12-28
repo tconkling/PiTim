@@ -91,6 +91,60 @@ test("accepting an edited diff keeps the BOM and CRLF line breaks and reports th
 	assert.ok(result.endsWith("@@ -1,3 +1,3 @@\n-class B\n+class C\n {\n }\n"), result);
 });
 
+/** An accepted change and a change saved to other lines of the file during the review both reach the disk. */
+test("accepting an edited diff keeps changes saved to other lines during the review", async () => {
+	const file = createFile("a.txt", "one\ntwo\nthree\n");
+
+	const editing = pi.edit(file, "one", "ONE");
+	const diff = await ide.nextDiff();
+	diff.contents = "uno\ntwo\nthree\n";
+	fs.writeFileSync(file, "one\ntwo\nthree!\n");
+	diff.accept();
+
+	const result = await editing;
+	assert.equal(fs.readFileSync(file, "utf8"), "uno\ntwo\nthree!\n");
+	assert.ok(
+		result.endsWith(
+			"@@ -1,3 +1,3 @@\n-ONE\n+uno\n two\n three\n\n" +
+				"a.txt also changed on disk during the review. Those changes were kept, and the accepted change was applied to them. Read the file again before you edit it.",
+		),
+		result,
+	);
+});
+
+/** When the accepted change and a change saved during the review touch the same lines, the model gets the accepted one back. */
+test("accepting a diff fails with the accepted change when the same lines changed on disk", async () => {
+	const file = createFile("a.txt", "old\n");
+
+	const editing = pi.edit(file, "old", "proposed");
+	const diff = await ide.nextDiff();
+	diff.contents = "edited\n";
+	fs.writeFileSync(file, "saved\n");
+	diff.accept();
+
+	await assert.rejects(editing, {
+		message:
+			"The user accepted this change, but a.txt changed on disk during the review in the same place. This change was not written. " +
+			"Read the file again, then propose the accepted change again. Keep the user's wording exactly. This patch is the accepted change:\n" +
+			"===================================================================\n" +
+			"--- a.txt (before)\n+++ a.txt (accepted)\n@@ -1,1 +1,1 @@\n-old\n+edited\n",
+	});
+	assert.equal(fs.readFileSync(file, "utf8"), "saved\n");
+});
+
+/** Accepting a new file doesn't overwrite a file created at its path during the review. */
+test("accepting a new file fails when the file was created during the review", async () => {
+	const file = path.join(project, "new.txt");
+
+	const writing = pi.write(file, "proposed\n");
+	const diff = await ide.nextDiff();
+	fs.writeFileSync(file, "saved\n");
+	diff.accept();
+
+	await assert.rejects(writing, /^Error: The user accepted this change, but new\.txt changed on disk during the review in the same place\./);
+	assert.equal(fs.readFileSync(file, "utf8"), "saved\n");
+});
+
 /** A rejected new file leaves nothing on disk, including the directories it would have needed. */
 test("rejecting a new file in the IDE creates neither the file nor its directory", async () => {
 	const writing = pi.write(path.join(project, "new-dir", "new.txt"), "text\n");
