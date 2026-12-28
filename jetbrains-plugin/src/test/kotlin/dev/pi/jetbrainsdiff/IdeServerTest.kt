@@ -208,6 +208,17 @@ class IdeServerTest {
         assertEquals(emptyList(), openTabs())
     }
 
+    /** Agents on Windows send paths with backslashes. The IDE's paths have forward slashes on every system. */
+    @Test
+    fun `close_tab closes a file given its path with backslashes`() {
+        val file = createFile("backslashes.txt", "text\n")
+        pi.call("openFile", "filePath" to file.toString()).await()
+
+        assertEquals(listOf("OK"), pi.call("close_tab", "tab_name" to file.toString().replace('/', '\\')).await())
+
+        assertEquals(emptyList(), openTabs())
+    }
+
     /** The agent reads files from disk, so the new formatting is saved by the time `reformat_file` answers. */
     @Test
     fun `reformat_file saves the file`() {

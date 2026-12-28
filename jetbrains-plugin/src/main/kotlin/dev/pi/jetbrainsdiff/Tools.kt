@@ -111,7 +111,8 @@ object Tools {
             } else {
                 onEdt {
                     val manager = FileEditorManager.getInstance(server.project)
-                    val file = manager.openFiles.firstOrNull { it.path == toPath(tabName) }
+                    val path = FileUtil.toSystemIndependentName(toPath(tabName))
+                    val file = manager.openFiles.firstOrNull { it.path == path }
                     if (file != null) {
                         manager.closeFile(file)
                         ok()
