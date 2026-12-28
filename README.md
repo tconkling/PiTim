@@ -14,8 +14,10 @@ Open a new terminal tab after installing. Terminals opened earlier don't have th
 
 ## Use with pi
 
+Run `npm install` in this directory once, then:
+
 ```
-pi -e ~/export/PiJetBrainsDiff
+pi -e path/to/PiJetBrainsDiff
 ```
 
 or add the directory to `extensions` in `~/.pi/agent/settings.json`. `/ide-diff` reports which IDE window is in use; `/ide-diff off` and `/ide-diff on` toggle review for the session.
@@ -89,4 +91,7 @@ The plugin needs no libraries beyond the platform. Its WebSocket server is a sma
 - `./gradlew test` in `jetbrains-plugin/` tests the plugin in a headless IDE. Focus, window order and the badge need a real desktop, so check those by hand.
 - `./gradlew runLocalIde -PlocalIde=/Applications/Rider.app -PopenProject=<dir>` in `jetbrains-plugin/` runs the plugin in a sandboxed copy of an installed IDE.
 - `probe.mjs` connects to the first server in `~/.claude/ide`: `node probe.mjs list` lists the IDE's tools; `node probe.mjs diff <file> <contents>` opens one diff and prints the answer.
-- `node_modules/@earendil-works/pi-coding-agent` and `node_modules/@earendil-works/pi-tui` must link to a pi install for the tests.
+
+## License
+
+MIT. See `LICENSE`.
