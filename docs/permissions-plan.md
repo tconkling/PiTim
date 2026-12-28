@@ -62,6 +62,7 @@ Details:
 
 - Each edit gets one prompt. If edit review is running, the `tool_call` handler lets an edit through when the function returns ask, and edit review shows the diff. If edit review isn't running, the `tool_call` handler asks. The handler and the "Is review needed?" event use the same function.
 - `read`, `grep`, `find` and `ls` never ask unless a deny or ask rule matches. Claude Code also asks about reads outside the working directory. This extension doesn't.
+- Pi's `tool_search` counts as read-only. It only makes other tools available, and each call to those tools is checked.
 - If the check itself throws, the call is blocked.
 - Without a terminal UI, nobody can answer. A call that an ask rule or a protected file sends to a prompt is blocked. Other calls run, as they do in pi without this extension.
 
@@ -70,10 +71,10 @@ Details:
 The rules use [Claude Code's permission syntax](https://code.claude.com/docs/en/permissions). They come from these files, and rules from all of them apply together:
 
 - `~/.claude/settings.json`
-- `.claude/settings.json` at the root of the git repository
+- `.claude/settings.json` in the directory pi was started in, without looking in parent directories, as in Claude Code
 - `.claude/settings.local.json` at the root of the git repository; in a git worktree, that's the root of the main checkout
 
-The files are read again when they change, so a rule saved in Claude Code applies in pi right away. Allow rules from a repository count only if pi trusts the project. Its deny and ask rules always count. If a file can't be parsed, the user gets a warning and no allow rules from it apply.
+The files are read again when they change, so a rule saved in Claude Code applies in pi right away. Allow rules from a repository's `.claude/settings.json` count only if the user trusted that repository in Claude Code: `projects["<root of the main checkout>"].hasTrustDialogAccepted` is `true` in `~/.claude.json`. The same goes for `.claude/settings.local.json` if git tracks it or if `.claude` is a symlink. Otherwise that file is the user's own, and its allow rules count. A repository's deny and ask rules always count. Pi's own project trust doesn't help here, because `ctx.isProjectTrusted()` returns true by default for a repository without `.pi` resources or `.agents/skills`. If a file can't be parsed, the user gets a warning and no allow rules from it apply.
 
 Supported rules:
 
@@ -83,16 +84,19 @@ Supported rules:
 | `Bash(npm test)` | That exact command |
 | `Bash(npm test *)`, `Bash(npm test:*)` | `npm test` alone or with arguments |
 | `Bash(git log * main)` | `*` matches any text |
-| `Read(...)`, `Edit(...)`, `Write(...)` with a path pattern | `//path` is absolute, `~/path` is in the home directory, and other paths are relative as described in Claude Code's documentation. `Edit` rules also cover `write`. |
-| `mcp__server__tool`, `mcp__server__*` | MCP tools |
+| `Read(...)`, `Edit(...)` with a path pattern | `//path` is absolute, `~/path` is in the home directory, and other paths are relative as described in Claude Code's documentation. `Edit` rules also cover `write`. A `Read` deny rule also blocks edits to the file. |
+| `mcp__server__tool`, `mcp__server__*`, `mcp__server` | One MCP tool, or every tool of a server. Deny and ask rules can also use a wildcard in the server name, such as `mcp__*`. |
 
-At startup, the extension warns about deny and ask rules that it can't apply. It ignores unsupported allow rules, which means those calls ask.
+Pi replaces every character of an MCP tool name other than letters, digits and `_` with `_`. Rule names are converted the same way before matching, except for `*`.
+
+At startup, the extension warns about deny and ask rules that it can't apply. `Write` rules with a path are among them, because Claude Code ignores them too. That warning says to use `Edit` instead. It ignores unsupported allow rules, which means those calls ask.
 
 Matching shell commands:
 
 - A command line is split at `&&`, `||`, `;`, `|`, `&` and line breaks. An allow rule has to match every part, unless the part is known to be read-only. An exact rule may also match the whole line.
 - A deny or ask rule applies if it matches any part.
-- `timeout`, `time`, `nice`, `nohup` and `stdbuf` are removed before matching, as Claude Code does.
+- `timeout`, `time`, `nice`, `nohup`, `stdbuf`, `command`, `builtin`, `noglob`, and `xargs` without flags are removed before matching, as Claude Code does. `command -v` stays, because it only looks up a command.
+- Deny and ask rules match past variable assignments, so `Bash(rm *)` matches `FOO=1 rm a`. Allow rules don't, so `FOO=1 npm test` asks even if `Bash(npm test *)` is allowed. Claude Code makes exceptions for some harmless variables, but its documentation doesn't list them.
 - A rule with a wildcard never allows a command that runs another command or deletes files through its arguments, such as `watch` or `find -delete`.
 - A command that can't be split safely (command substitution, subshells, redirections to files) matches allow rules only if a rule equals the whole line. If any deny or ask rule for `Bash` exists, such a command asks in every mode, because the rule can't be ruled out.
 
@@ -137,19 +141,12 @@ The prompt for a command has a "Yes, and don't ask again for" answer that shows 
 
 Nothing calls this code until stage 3.
 
-- [ ] Settle these differences with the user, one at a time, and update the design:
-  - `ctx.isProjectTrusted()` returns true by default for a repository without `.pi` resources or `.agents/skills`, so a cloned repository's allow rules would apply without a trust question.
-  - Claude Code reads `.claude/settings.json` from the directory it was started in, not from the root of the git repository.
-  - Claude Code's deny and ask rules match past variable assignments such as `FOO=1 rm`. It also removes `command`, `builtin`, `noglob` and `xargs` without flags before matching.
-  - Pi replaces `-` with `_` in MCP tool names, and Claude Code keeps it. Claude Code also accepts `mcp__server`, and `mcp__*` in deny and ask rules.
-  - Claude Code ignores `Write` rules with a path, and its `Read` deny rules also block edits.
-  - Pi's `tool_search` tool isn't marked as read-only, so manual mode would ask about it.
-
+- [x] Settle the differences from Claude Code's rules with the user, and update the design.
 - [ ] Split command lines into parts, based on the parser in `read-only-bash.ts`. Report which commands can't be split safely. Review the existing read-only list again as part of this step.
 - [ ] Parse and match `Bash` rules.
 - [ ] Parse and match path and MCP rules.
 - [ ] Add the decision function, with a test for each line of the decision order and each detail under it.
-- [ ] Load rules from the settings files, including project trust, worktrees, reloading and files that can't be parsed.
+- [ ] Load rules from the settings files, including trust, worktrees, reloading and files that can't be parsed.
 
 ### Stage 3: apply the rules
 
