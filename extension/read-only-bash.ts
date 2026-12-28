@@ -10,7 +10,7 @@ const READ_ONLY_COMMANDS = new Set([
 const READ_ONLY_GIT = new Set(["blame", "describe", "diff", "log", "ls-files", "ls-tree", "merge-base", "rev-parse", "shortlog", "show", "status"]);
 
 /** Whether one command is known to only read. */
-function isReadOnly({ words: [command, ...args], hasExpansions }: ShellCommand): boolean {
+export function isReadOnly({ words: [command, ...args], hasExpansions }: ShellCommand): boolean {
 	if (READ_ONLY_COMMANDS.has(command)) {
 		return true;
 	}

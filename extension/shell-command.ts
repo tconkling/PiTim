@@ -4,6 +4,8 @@ export interface ShellCommand {
 	text: string;
 	// Without quotes and escapes. Variables stay as written.
 	words: string[];
+	// Where each word starts in `text`.
+	wordOffsets: number[];
 	// Whether the shell replaces a variable or an unquoted glob, which can turn a word into an option.
 	hasExpansions: boolean;
 }
@@ -36,7 +38,8 @@ function matchAt(pattern: RegExp, text: string, index: number): string | undefin
  */
 export function splitCommandLine(line: string): ShellCommand[] | undefined {
 	const commands: ShellCommand[] = [];
-	let command: ShellCommand = { text: "", words: [], hasExpansions: false };
+	const startCommand = (): ShellCommand => ({ text: "", words: [], wordOffsets: [], hasExpansions: false });
+	let command = startCommand();
 	let word: string | undefined;
 	let quote: string | undefined;
 	let needsCommand = false;
@@ -48,8 +51,8 @@ export function splitCommandLine(line: string): ShellCommand[] | undefined {
 		}
 	};
 	const endCommand = () => {
-		commands.push({ ...command, text: command.text.replace(/^[ \t]+|[ \t]+$/g, "") });
-		command = { text: "", words: [], hasExpansions: false };
+		commands.push({ ...command, text: command.text.replace(/[ \t]+$/, "") });
+		command = startCommand();
 	};
 
 	let i = 0;
@@ -118,12 +121,16 @@ export function splitCommandLine(line: string): ShellCommand[] | undefined {
 			}
 		} else if (char === " " || char === "\t") {
 			endWord();
+			isKept = command.text !== "";
 		} else {
 			// Bash treats other whitespace, such as a non-breaking space, as part of a word.
 			command.hasExpansions ||= "*?[".includes(char);
 			word = (word ?? "") + char;
 		}
 
+		if (word !== undefined && command.wordOffsets.length === command.words.length) {
+			command.wordOffsets.push(command.text.length);
+		}
 		if (isKept) {
 			command.text += source;
 		}

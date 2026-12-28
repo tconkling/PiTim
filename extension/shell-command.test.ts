@@ -23,10 +23,10 @@ test("comments, line continuations and harmless redirections aren't part of a co
 	assert.deepEqual(getTexts("a >/dev/null; b &> /dev/null; c >&2; d </dev/null"), ["a", "b", "c", "d"]);
 });
 
-/** The words are what the program receives, apart from expansions. */
+/** The words are what the program receives, apart from expansions. Their offsets point into the text as written. */
 test("words have no quotes or escapes", () => {
-	assert.deepEqual(splitCommandLine(`r\\m "a b"'c' "\\$x \\n" ""`), [
-		{ text: `r\\m "a b"'c' "\\$x \\n" ""`, words: ["rm", "a bc", "$x \\n", ""], hasExpansions: false },
+	assert.deepEqual(splitCommandLine(`  r\\m 2>&1 "a b"'c' "\\$x \\n" ""`), [
+		{ text: `r\\m  "a b"'c' "\\$x \\n" ""`, words: ["rm", "a bc", "$x \\n", ""], wordOffsets: [0, 5, 14, 23], hasExpansions: false },
 	]);
 });
 
