@@ -27,6 +27,7 @@ import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.WindowManager
+import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.JBUI
 import com.intellij.openapi.ui.Splitter
 import com.intellij.openapi.wm.IdeFocusManager
@@ -42,6 +43,7 @@ import java.awt.FlowLayout
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import javax.swing.JButton
 import javax.swing.JFrame
 import javax.swing.JLabel
@@ -92,7 +94,9 @@ class DiffReviews(private val project: Project) : Disposable {
         project.messageBus.connect(this).subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
             override fun fileClosed(source: FileEditorManager, file: VirtualFile) {
                 val review = pending.values.firstOrNull { it.file == file } ?: return
-                if (!source.isFileOpen(file)) finish(review, listOf(DIFF_REJECTED))
+                if (!source.isFileOpen(file)) {
+                    rejectUnlessReopened(review)
+                }
             }
         })
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addPropertyChangeListener("permanentFocusOwner", focusListener)
@@ -275,6 +279,24 @@ class DiffReviews(private val project: Project) : Disposable {
         finish(review, listOf(FILE_SAVED, text))
     }
 
+    /**
+     * Rejects `review`, whose tab just closed, unless the tab reopens within [REOPEN_WAIT_MS] or the project closes.
+     */
+    private fun rejectUnlessReopened(review: Review) {
+        // Dragging a tab to another split or window closes it and then reopens it.
+        val rejectIfClosed = Runnable {
+            val file = review.file
+            if (file != null && project.isOpen && !FileEditorManager.getInstance(project).isFileOpen(file)) {
+                finish(review, listOf(DIFF_REJECTED))
+            }
+        }
+        AppExecutorUtil.getAppScheduledExecutorService().schedule(
+            { ApplicationManager.getApplication().invokeLater(rejectIfClosed, ModalityState.any()) },
+            REOPEN_WAIT_MS,
+            TimeUnit.MILLISECONDS,
+        )
+    }
+
     private fun finish(review: Review, texts: List<String>) {
         val focusOwner = KeyboardFocusManager.getCurrentKeyboardFocusManager().permanentFocusOwner
         val focusWasInDiff = focusOwner != null && isInDiff(focusOwner, review)
@@ -317,9 +339,8 @@ class DiffReviews(private val project: Project) : Disposable {
     override fun dispose() {
         KeyboardFocusManager.getCurrentKeyboardFocusManager().removePropertyChangeListener("permanentFocusOwner", focusListener)
         focusBeforeDiff = null
-        val reviews = pending.values.toList()
+        // Sends no verdicts, because the user hasn't answered. `Endpoint.close` disconnects the agents.
         pending.clear()
-        reviews.forEach { it.verdict.complete(listOf(DIFF_REJECTED)) }
         watchedFrame?.removeWindowListener(frameListener)
         watchedFrame = null
         PendingBadge.update()
@@ -328,5 +349,6 @@ class DiffReviews(private val project: Project) : Disposable {
     companion object {
         const val FILE_SAVED = "FILE_SAVED"
         const val DIFF_REJECTED = "DIFF_REJECTED"
+        private const val REOPEN_WAIT_MS = 600L
     }
 }

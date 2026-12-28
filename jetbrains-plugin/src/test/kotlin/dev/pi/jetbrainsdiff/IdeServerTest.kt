@@ -6,6 +6,7 @@ import com.intellij.diff.contents.DocumentContent
 import com.intellij.diff.editor.ChainDiffVirtualFile
 import com.intellij.diff.requests.ContentDiffRequest
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.project.ex.ProjectManagerEx
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.fileEditorManagerFixture
 import com.intellij.testFramework.junit5.fixture.projectFixture
@@ -16,10 +17,13 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.io.IOException
 import java.net.http.WebSocketHandshakeException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -75,6 +79,41 @@ class IdeServerTest {
         runInEdtAndWait { editors.closeFile(editors.openFiles.single()) }
 
         assertEquals(listOf("DIFF_REJECTED"), verdict.await())
+    }
+
+    /** The IDE moves a tab to another split by closing and reopening it. The diff keeps waiting, with the user's edits. */
+    @Test
+    fun `a diff whose tab closes and reopens can still be accepted`() {
+        val verdict = pi.openDiff(createFile("moved.txt", "old\n"), "proposed\n", "tab")
+        val rightSide = (waitForDiff("tab").contents[1] as DocumentContent).document
+        runInEdtAndWait {
+            WriteCommandAction.runWriteCommandAction(project) { rightSide.insertString(0, "typed in the IDE\n") }
+            val tab = editors.openFiles.single()
+            editors.closeFile(tab)
+            editors.openFile(tab, false)
+        }
+
+        // Longer than the wait before a closed tab counts as a rejection.
+        assertThrows<TimeoutException> { verdict.get(1, TimeUnit.SECONDS) }
+        pi.call("resolve_diff", "tab_name" to "tab", "verdict" to "accept").await()
+
+        assertEquals(listOf("FILE_SAVED", "typed in the IDE\nproposed\n"), verdict.await())
+    }
+
+    /** Only the user rejects a change, so closing the project disconnects the agent without a verdict. */
+    @Test
+    fun `closing the project disconnects the agent without a verdict`() {
+        val verdict = pi.openDiff(createFile("unanswered.txt", "old\n"), "new\n", "tab")
+        waitForDiff("tab")
+
+        runInEdtAndWait {
+            // `editorsFixture` doesn't close its tabs with the project, and the IDE reports editors left open.
+            editors.closeFile(editors.openFiles.single())
+            ProjectManagerEx.getInstanceEx().forceCloseProject(project)
+        }
+
+        val failure = assertThrows<ExecutionException> { verdict.await() }
+        assertEquals("Disconnected", (failure.cause as IOException).message)
     }
 
     /** Nobody can receive the verdict of a disconnected agent's diff, so its tab closes. */

@@ -2,6 +2,7 @@ package dev.pi.jetbrainsdiff
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.WebSocket
@@ -70,6 +71,15 @@ internal class TestClient(server: IdeServer, flavor: Flavor, authToken: String =
             webSocket.request(1)
             return null
         }
+
+        override fun onClose(webSocket: WebSocket, statusCode: Int, reason: String): CompletionStage<*>? {
+            failWaitingCalls()
+            return null
+        }
+
+        override fun onError(webSocket: WebSocket, error: Throwable) = failWaitingCalls()
+
+        private fun failWaitingCalls() = answers.values.forEach { it.completeExceptionally(IOException("Disconnected")) }
     }
 
     companion object {
