@@ -9,11 +9,12 @@ import {
 	generateDiffString,
 	getMarkdownTheme,
 	renderDiff,
+	type ThemeAppearance,
 	type ToolDefinition,
 	type WriteOperations,
 } from "@earendil-works/pi-coding-agent";
 import { createTwoFilesPatch, diffLines } from "diff";
-import { type Component, Container, type Focusable, Input, Markdown, matchesKey, Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { type Color, type Component, Container, type Focusable, Input, Markdown, matchesKey, rgbColor, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { findIde, type IdeReview, openReview, type ReviewVerdict } from "./ide-client.ts";
 import { isReadOnlyCommand } from "./read-only-bash.ts";
@@ -34,6 +35,9 @@ const MODE_LABELS: Record<Mode, string> = {
 	manual: "◆ manual: review edits in the IDE",
 	plan: "⏸ plan: read-only",
 };
+
+// pi's themes have no color for plan mode. The key is the appearance of the theme.
+const PLAN_COLORS: Record<ThemeAppearance, Color> = { dark: rgbColor(72, 150, 140), light: rgbColor(0, 102, 102) };
 
 /** What the system prompt says about the current mode. Manual mode is the default and needs no note. */
 const MODE_PROMPTS: Partial<Record<Mode, string>> = {
@@ -327,8 +331,10 @@ export default function (pi: ExtensionAPI) {
 		mode = next;
 		const otherTools = pi.getActiveTools().filter((name) => name !== EXIT_PLAN_TOOL);
 		pi.setActiveTools(mode === "plan" ? [...otherTools, EXIT_PLAN_TOOL] : otherTools);
-		const color = { auto: "warning", manual: "muted", plan: "accent" } as const;
-		ctx.ui.setStatus(MODE_STATUS_KEY, `${ctx.ui.theme.fg(color[mode], MODE_LABELS[mode])}${ctx.ui.theme.fg("dim", ` (${CYCLE_KEY})`)}`);
+		const { theme } = ctx.ui;
+		const colors = { auto: "warning", manual: "muted", plan: PLAN_COLORS[theme.appearance] } as const;
+		const label = theme.style(MODE_LABELS[mode], { fg: colors[mode] });
+		ctx.ui.setStatus(MODE_STATUS_KEY, `${label}${theme.fg("dim", ` (${CYCLE_KEY})`)}`);
 	}
 
 	const plainWrite = async (filePath: string, content: string) => {

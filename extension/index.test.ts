@@ -53,7 +53,7 @@ class MockPi {
 		ui: {
 			setStatus() {},
 			notify() {},
-			theme: { fg: (_color: string, text: string) => text },
+			theme: { appearance: "dark", fg: (_color: string, text: string) => text, style: (text: string) => text },
 			confirm: async () => this.allowInPlanMode,
 			getToolsExpanded: () => this.toolsExpanded,
 			setToolsExpanded: (expanded: boolean) => (this.toolsExpanded = expanded),
