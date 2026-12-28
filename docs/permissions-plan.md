@@ -138,15 +138,6 @@ The rules to save:
 - For any other program, and for a subcommand that runs another program, such as `docker exec`, the rule is the exact command.
 - Neither answer is offered for commands that can't be split safely. The same goes for commands that contain `*`, because the rule would treat it as a wildcard, and for commands behind `xargs` whose rule would be exact, because it wouldn't show the arguments that `xargs` adds.
 
-### Edit review in oh-my-pi
-
-[oh-my-pi](https://github.com/can1357/oh-my-pi) (omp) is a fork of pi. Only edit review gets an omp version, because omp has its own approval modes and plan review.
-
-- omp rejects an extension that imports pi's `pi-tui` package, so the omp version has its own entry point, prompt and rendering. [omp's migration guide](https://github.com/can1357/oh-my-pi/blob/main/docs/extensions.md#migrating-from-pi-tui) lists the replacements.
-- Both versions share the review logic and the IDE client. Those files don't import `pi-tui`.
-- The omp version uses edit review's own on/off switch. omp reserves Shift+Tab, so its prompt doesn't offer that key.
-- `package.json` lists the omp entry point under `omp.extensions`, which omp reads instead of `pi.extensions`.
-
 ### Code from other packages
 
 - `pi-plan-and-permissions` 0.1.0 (MIT) has a decision function and rule matching with a similar structure. Read `src/core/policy.ts` and `src/core/rules.ts` before writing ours. Any code adapted from it needs its copyright notice. Don't copy its read-only check: it accepts `env rm -rf x` and `git branch -D main`.
@@ -162,7 +153,7 @@ The rules to save:
 ### Stage 1: two extensions, same behavior
 
 - [x] Move the prompt (`askInPi` and `Question`) into its own file.
-- [x] Move modes, plan mode and `exit_plan` into a second extension, connected through the two events that edit review sends. Put the review logic in its own file without `pi-tui` imports, so that the omp version can share it. Test each extension without the other, and both together.
+- [x] Move modes, plan mode and `exit_plan` into a second extension, connected through the two events that edit review sends. Put the review logic in its own file without `pi-tui` imports. Test each extension without the other, and both together.
 - [x] Update the README: what each extension does, and how to turn one off. Check in pi that each one loads alone and that both work together.
 
 ### Stage 2: the decision function
@@ -194,18 +185,6 @@ Each step updates the README for what it changes.
 ### Stage 5: rename
 
 - [ ] Ask the user for the new name. Rename the package and the repository, and update the install instructions. The user's own settings list the extension by path, so tell them what to change.
-
-### Stage 6: edit review in omp
-
-This stage needs only stage 1, so it can run any time after that.
-
-- [ ] Ask the user to install omp. Then find out with a small throwaway extension, and update the design with the answers:
-  - Can an extension show a proposed change and wait for an answer before omp's `edit` and `write` change the file?
-  - Does that work with omp's own edit format, or only by replacing its tools with pi's?
-  - Do the IDE client and its `ws` dependency work in Bun, which omp runs on?
-  - Does the JetBrains plugin's `PI_IDE_PORT` variable reach omp?
-- [ ] Add the omp entry point with its prompt and rendering, and list it in `package.json`. Test it against the mock IDE.
-- [ ] Update the README: how to install it in omp, and what differs from pi. Check in omp that a review works in the IDE and in the terminal.
 
 ## Not in this plan
 
