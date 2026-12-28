@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createTwoFilesPatch, diffLines } from "diff";
+import type { EditToolName } from "./events.ts";
 import { findIde, type IdeReview, openReview, type ReviewVerdict } from "./ide-client.ts";
 
 const STATUS_KEY = "ide-diff";
@@ -11,14 +12,20 @@ export type Choice = "yes" | "always" | "no";
 /** What a review needs from the extension that runs it. */
 export interface ReviewHost {
 	/** Returns whether the user has to review a change. The answer can change while a review waits. */
-	isReviewNeeded(filePath: string): boolean;
+	isReviewNeeded(toolName: EditToolName, filePath: string): boolean;
 	/** Applies later changes without review, and tells the user so. */
 	turnOffReview(ctx: ExtensionContext): void;
 	/**
 	 * Asks whether to apply a change. `ideName` is the IDE that also shows the change, if any. Resolves undefined when
 	 * `dismiss` fires, and never resolves without a terminal UI.
 	 */
-	askUser(ctx: ExtensionContext, filePath: string, ideName: string | undefined, dismiss: AbortSignal): Promise<Choice | undefined>;
+	askUser(
+		ctx: ExtensionContext,
+		toolName: EditToolName,
+		filePath: string,
+		ideName: string | undefined,
+		dismiss: AbortSignal,
+	): Promise<Choice | undefined>;
 }
 
 /**
@@ -216,11 +223,17 @@ export function createChangeReviewer(host: ReviewHost) {
 	 * Waits for the user to accept a change that only pi's transcript shows. Asks after `previousCall` settles, so changes
 	 * proposed together are asked about in order. Throws if the user rejects the change or the turn is aborted.
 	 */
-	async function reviewInPi(filePath: string, signal: AbortSignal | undefined, ctx: ExtensionContext, previousCall: Promise<void>): Promise<void> {
+	async function reviewInPi(
+		toolName: EditToolName,
+		filePath: string,
+		signal: AbortSignal | undefined,
+		ctx: ExtensionContext,
+		previousCall: Promise<void>,
+	): Promise<void> {
 		const dismiss = new AbortController();
 		const dismissPrompt = () => dismiss.abort();
 		const acceptDiff = () => {
-			if (!host.isReviewNeeded(filePath)) {
+			if (!host.isReviewNeeded(toolName, filePath)) {
 				dismissPrompt();
 			}
 		};
@@ -230,10 +243,10 @@ export function createChangeReviewer(host: ReviewHost) {
 				throw new Error("Operation aborted");
 			}
 			// The answer to an earlier change may have turned off review.
-			if (host.isReviewNeeded(filePath)) {
+			if (host.isReviewNeeded(toolName, filePath)) {
 				signal?.addEventListener("abort", dismissPrompt, { once: true });
 				acceptOpenDiffs.add(acceptDiff);
-				const choice = await host.askUser(ctx, filePath, undefined, dismiss.signal);
+				const choice = await host.askUser(ctx, toolName, filePath, undefined, dismiss.signal);
 				if (signal?.aborted) {
 					throw new Error("Operation aborted");
 				}
@@ -247,6 +260,7 @@ export function createChangeReviewer(host: ReviewHost) {
 	}
 
 	function makeWriter(
+		toolName: EditToolName,
 		toolCallId: string,
 		signal: AbortSignal | undefined,
 		ctx: ExtensionContext,
@@ -256,7 +270,7 @@ export function createChangeReviewer(host: ReviewHost) {
 		return async (filePath: string, content: string) => {
 			outcome.filePath = filePath;
 			outcome.proposed = content;
-			const needsReview = host.isReviewNeeded(filePath);
+			const needsReview = host.isReviewNeeded(toolName, filePath);
 			const ide = needsReview ? findIde(filePath) : undefined;
 			// Without an IDE or a terminal UI, nobody can answer.
 			if (!needsReview || (!ide && ctx.mode !== "tui")) {
@@ -265,7 +279,7 @@ export function createChangeReviewer(host: ReviewHost) {
 			}
 			const base = await readContents(filePath);
 			if (!ide) {
-				await reviewInPi(filePath, signal, ctx, previousCall);
+				await reviewInPi(toolName, filePath, signal, ctx, previousCall);
 				await writeAccepted(filePath, base, content, outcome);
 				return;
 			}
@@ -289,7 +303,7 @@ export function createChangeReviewer(host: ReviewHost) {
 					}
 					ctx.ui.notify(`${failure}. Answer in pi instead.`, "warning");
 					ctx.ui.setStatus(STATUS_KEY, undefined);
-					await reviewInPi(filePath, signal, ctx, previousCall);
+					await reviewInPi(toolName, filePath, signal, ctx, previousCall);
 					await writeAccepted(filePath, base, content, outcome);
 					return;
 				}
@@ -316,7 +330,7 @@ export function createChangeReviewer(host: ReviewHost) {
 				let acceptDiff!: () => void;
 				const acceptedForSession = new Promise<Choice>((resolve) => {
 					acceptDiff = () => {
-						if (!host.isReviewNeeded(filePath)) {
+						if (!host.isReviewNeeded(toolName, filePath)) {
 							resolve("yes");
 						}
 					};
@@ -327,7 +341,7 @@ export function createChangeReviewer(host: ReviewHost) {
 				signal?.addEventListener("abort", onAbort, { once: true });
 				let verdict: ReviewVerdict;
 				try {
-					const asked = host.askUser(ctx, filePath, ide.ideName, dismiss.signal);
+					const asked = host.askUser(ctx, toolName, filePath, ide.ideName, dismiss.signal);
 					const first = await Promise.race([verdictInIde, asked, acceptedForSession]);
 					dismiss.abort();
 					if (signal?.aborted) {

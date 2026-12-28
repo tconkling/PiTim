@@ -10,8 +10,13 @@ export const SET_REVIEW_EVENT = "edit-review:set";
 // The modes extension sends this, and the edit review extension handles it.
 export const REVIEW_RUNNING_EVENT = "edit-review:is-running";
 
+/** The name of a pi tool that changes files. */
+export type EditToolName = "edit" | "write";
+
 /** Sent before a change is written, to find out whether the user has to review it. */
 export interface ReviewNeededEvent {
+	// The tool that makes the change.
+	toolName: EditToolName;
 	// Absolute path of the file.
 	filePath: string;
 	// Set by the handler.

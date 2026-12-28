@@ -28,13 +28,23 @@ beforeEach(async () => {
 	ide = await MockIde.start(LOCK_DIR, project);
 	pi = new MockPi([editReview, modes]);
 });
-afterEach(() => ide.stop());
+afterEach(() => {
+	ide.stop();
+	fs.rmSync(path.join(home, ".claude"), { recursive: true, force: true });
+});
 after(() => fs.rmSync(home, { recursive: true, force: true }));
 
 function createFile(name: string, contents: string): string {
 	const filePath = path.join(project, name);
 	fs.writeFileSync(filePath, contents);
 	return filePath;
+}
+
+/** Saves an ask rule in the user's settings. */
+function writeAskRule(rule: string): void {
+	const claudeDir = path.join(home, ".claude");
+	fs.mkdirSync(claudeDir, { recursive: true });
+	fs.writeFileSync(path.join(claudeDir, "settings.json"), JSON.stringify({ permissions: { ask: [rule] } }));
 }
 
 /** Edits made in the IDE reach the disk in the file's own encoding, and the model is told about them. */
@@ -273,6 +283,44 @@ test("accepting for the session doesn't accept the open diff of a protected file
 	} finally {
 		homeIde.stop();
 	}
+});
+
+/** An ask rule for `Write` covers the `write` tool in every mode. The `edit` tool isn't covered by it. */
+test("an ask rule for Write makes auto mode review writes", async () => {
+	writeAskRule("Write");
+	const file = createFile("a.txt", "old\n");
+	await pi.runCommand("ide-diff", "off");
+
+	await pi.edit(file, "old", "edited");
+	assert.equal(fs.readFileSync(file, "utf8"), "edited\n");
+
+	const writing = pi.write(file, "written\n");
+	assert.equal(await pi.nextQuestion(), "Apply this change to a.txt? (also open in Mock IDE)");
+	assert.equal(fs.readFileSync(file, "utf8"), "edited\n");
+	pi.press(YES);
+	await writing;
+	assert.equal(fs.readFileSync(file, "utf8"), "written\n");
+});
+
+/** Switching to auto mode accepts the open diffs, except those of calls that an ask rule covers. */
+test("accepting for the session doesn't accept the open diff of a write that an ask rule covers", async () => {
+	writeAskRule("Write");
+	const written = createFile("written.txt", "old\n");
+	const edited = createFile("edited.txt", "old\n");
+	const writing = pi.write(written, "new\n");
+	const writeDiff = await ide.nextDiff();
+	const editing = pi.edit(edited, "old", "new");
+	await ide.nextDiff();
+
+	pi.press(YES_FOR_SESSION);
+	await editing;
+	// Gives the extension time to accept the other diff.
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	assert.equal(fs.readFileSync(written, "utf8"), "old\n");
+
+	writeDiff.accept();
+	await writing;
+	assert.equal(fs.readFileSync(written, "utf8"), "new\n");
 });
 
 /** As in Claude Code, shift+tab in the prompt accepts the change and the ones after it. */

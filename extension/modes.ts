@@ -280,8 +280,9 @@ export default function (pi: ExtensionAPI) {
 
 	pi.events.on(REVIEW_NEEDED_EVENT, (data) => {
 		const event = data as ReviewNeededEvent;
+		const { toolName, filePath } = event;
 		// Plan mode denies edits, but one that was already running when the user switched to it is reviewed.
-		event.isNeeded = decideCall({ toolName: "edit", input: { path: event.filePath }, hasReadOnlyHint: false }).kind !== "allow";
+		event.isNeeded = decideCall({ toolName, input: { path: filePath }, hasReadOnlyHint: false }).kind !== "allow";
 	});
 
 	pi.events.on(SET_REVIEW_EVENT, (data) => {

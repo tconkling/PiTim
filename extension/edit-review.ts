@@ -14,6 +14,7 @@ import {
 import { type Component, Container, Text } from "@earendil-works/pi-tui";
 import { type Choice, createChangeReviewer, getReviewNote, normalizeEol, readContents, type WriteOutcome } from "./change-review.ts";
 import {
+	type EditToolName,
 	REVIEW_NEEDED_EVENT,
 	REVIEW_RUNNING_EVENT,
 	type ReviewNeededEvent,
@@ -65,13 +66,13 @@ export default function (pi: ExtensionAPI) {
 	let isReviewOn = true;
 
 	/** Returns the modes extension's answer whether a change needs review, or undefined if that extension isn't running. */
-	function askModesExtension(filePath: string): boolean | undefined {
-		const event: ReviewNeededEvent = { filePath };
+	function askModesExtension(toolName: EditToolName, filePath: string): boolean | undefined {
+		const event: ReviewNeededEvent = { toolName, filePath };
 		pi.events.emit(REVIEW_NEEDED_EVENT, event);
 		return event.isNeeded;
 	}
 
-	const isReviewNeeded = (filePath: string) => askModesExtension(filePath) ?? isReviewOn;
+	const isReviewNeeded = (toolName: EditToolName, filePath: string) => askModesExtension(toolName, filePath) ?? isReviewOn;
 
 	/** Turns review on or off. Returns whether the modes extension did it by switching the mode. */
 	function setReview(isOn: boolean, ctx: ExtensionContext): boolean {
@@ -95,8 +96,8 @@ export default function (pi: ExtensionAPI) {
 				: "Edits are applied without review for the rest of this session. /ide-diff on turns review back on.";
 			ctx.ui.notify(message, "info");
 		},
-		askUser: (ctx, filePath, ideName, dismiss) =>
-			askInPi(ctx, getEditQuestion(path.basename(filePath), ideName, askModesExtension(filePath) !== undefined), dismiss),
+		askUser: (ctx, toolName, filePath, ideName, dismiss) =>
+			askInPi(ctx, getEditQuestion(path.basename(filePath), ideName, askModesExtension(toolName, filePath) !== undefined), dismiss),
 	});
 
 	const cwd = process.cwd();
@@ -111,7 +112,7 @@ export default function (pi: ExtensionAPI) {
 				const operations: EditOperations = {
 					readFile: (p) => readFile(p),
 					access: (p) => access(p),
-					writeFile: makeWriter(toolCallId, signal, ctx, outcome, previousCall),
+					writeFile: makeWriter("edit", toolCallId, signal, ctx, outcome, previousCall),
 				};
 				return createEditToolDefinition(cwd, { operations }).execute(toolCallId, params, signal, onUpdate, ctx);
 			});
@@ -155,7 +156,7 @@ export default function (pi: ExtensionAPI) {
 			const outcome: WriteOutcome = {};
 			let details: WriteDetails | undefined;
 			const result = await runInOrder((previousCall) => {
-				const reviewAndWrite = makeWriter(toolCallId, signal, ctx, outcome, previousCall);
+				const reviewAndWrite = makeWriter("write", toolCallId, signal, ctx, outcome, previousCall);
 				const operations: WriteOperations = {
 					// The writer creates directories after the user accepts, so a rejected new file leaves none behind.
 					mkdir: async () => {},
@@ -185,7 +186,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			const ide = findIde(ctx.cwd);
 			const where = ide ? `${ide.ideName} on port ${ide.port}` : "no IDE found for this directory";
-			ctx.ui.notify(`Review of edits is ${isReviewNeeded(ctx.cwd) ? "on" : "off"}. IDE: ${where}`, "info");
+			ctx.ui.notify(`Review of edits is ${isReviewNeeded("edit", ctx.cwd) ? "on" : "off"}. IDE: ${where}`, "info");
 		},
 	});
 }
