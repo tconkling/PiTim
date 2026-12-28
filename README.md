@@ -1,6 +1,6 @@
-# PiJetBrainsDiff
+# PiTim
 
-Shows every `edit` and `write` that pi proposes in a JetBrains IDE's diff viewer, or in the terminal without one, and applies it only when you accept.
+Personal [pi](https://github.com/earendil-works/pi) extensions. They show the edits that pi proposes in a JetBrains IDE's diff viewer, or in the terminal without one, and add modes and permission rules.
 
 There are two parts: a pi package (`extension/`) and an IDE plugin (`jetbrains-plugin/`). The package holds two extensions, which work alone or together:
 
@@ -22,19 +22,19 @@ Open a new terminal tab after installing. Terminals opened earlier don't have th
 Install the package from GitHub:
 
 ```
-pi install git:github.com/tconkling/PiJetBrainsDiff
+pi install git:github.com/tconkling/PiTim
 ```
 
 This adds the package to `packages` in `~/.pi/agent/settings.json`. If you copy that file to another machine, pi installs the package there the next time it starts. `pi update --extensions` updates it.
 
-To work on the extensions, use a local checkout instead. Run `npm install` in it once, then start pi with `pi -e path/to/PiJetBrainsDiff` or add the directory to `packages` in `~/.pi/agent/settings.json`.
+To work on the extensions, use a local checkout instead. Run `npm install` in it once, then start pi with `pi -e path/to/PiTim` or add the directory to `packages` in `~/.pi/agent/settings.json`.
 
 ### Turn one extension off
 
 Run `pi config` and disable `edit-review.ts` or `modes.ts`. You can also edit `~/.pi/agent/settings.json` and exclude the file in the package's entry. For a local checkout, `source` is its path:
 
 ```json
-{ "packages": [{ "source": "git:github.com/tconkling/PiJetBrainsDiff", "extensions": ["!extension/modes.ts"] }] }
+{ "packages": [{ "source": "git:github.com/tconkling/PiTim", "extensions": ["!extension/modes.ts"] }] }
 ```
 
 The same entry in a project's `.pi/settings.json` turns the extension off only in that project. This works if your own settings list the package in `packages`, not in `extensions`.

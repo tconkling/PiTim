@@ -1,7 +1,7 @@
 {
-  "name": "pi-jetbrains-diff",
+  "name": "pi-tim",
   "version": "0.1.0",
-  "description": "Review pi edits in the JetBrains diff viewer",
+  "description": "Tim's pi extensions: edit review in JetBrains or the terminal, modes and permission rules",
   "license": "MIT",
   "type": "module",
   "scripts": {

@@ -121,7 +121,7 @@ In manual mode, the prompt for a command can save allow rules, either for this r
 
 ```
 1. Yes
-2. Yes, and don't ask again in PiJetBrainsDiff for Bash(npm test *)
+2. Yes, and don't ask again in PiTim for Bash(npm test *)
 3. No, and tell pi what to do differently (esc)
 4. Yes, and don't ask again in any repo for Bash(npm test *)
 ```
@@ -184,7 +184,7 @@ Each step updates the README for what it changes.
 
 ### Stage 5: rename
 
-- [ ] Ask the user for the new name. Rename the package and the repository, and update the install instructions. The user's own settings list the extension by path, so tell them what to change.
+- [x] Ask the user for the new name. Rename the package and the repository, and update the install instructions. The user's own settings list the extension by path, so tell them what to change.
 
 ## Not in this plan
 

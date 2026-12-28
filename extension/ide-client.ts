@@ -129,7 +129,7 @@ class IdeConnection {
 		await conn.request("initialize", {
 			protocolVersion: "2024-11-05",
 			capabilities: {},
-			clientInfo: { name: "pi-jetbrains-diff", version: "0.1.0" },
+			clientInfo: { name: "pi-tim", version: "0.1.0" },
 		});
 		conn.notify("notifications/initialized", {});
 		return conn;
