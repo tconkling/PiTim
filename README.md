@@ -1,6 +1,6 @@
 # PiJetBrainsDiff
 
-Shows every `edit` and `write` that pi proposes in a JetBrains IDE's diff viewer, and applies it only when you accept.
+Shows every `edit` and `write` that pi proposes in a JetBrains IDE's diff viewer, or in the terminal without one, and applies it only when you accept.
 
 There are two parts: a pi extension (`extension/`) and an IDE plugin (`jetbrains-plugin/`). The plugin also serves Claude Code, as a replacement for the Claude Code JetBrains plugin that leaves keyboard focus alone.
 
