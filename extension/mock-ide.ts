@@ -22,6 +22,7 @@ export class MockIde {
 	private readonly openDiffs = new Map<string, MockDiff>();
 	private readonly unclaimedDiffs: MockDiff[] = [];
 	private readonly diffWaiters: ((diff: MockDiff) => void)[] = [];
+	private frozen = false;
 
 	private constructor(server: WebSocketServer, lockDir: string, workspaceFolder: string) {
 		this.server = server;
@@ -54,6 +55,11 @@ export class MockIde {
 		}
 	}
 
+	/** Stops answering without disconnecting, as when the IDE's UI thread is stuck. */
+	freeze(): void {
+		this.frozen = true;
+	}
+
 	stop(): void {
 		fs.rmSync(this.lockFile, { force: true });
 		this.crash();
@@ -61,6 +67,9 @@ export class MockIde {
 	}
 
 	private handleMessage(socket: WebSocket, message: { id?: number; method: string; params: any }): void {
+		if (this.frozen) {
+			return;
+		}
 		const { id, method, params } = message;
 		const sendResult = (result: object) => socket.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
 		const sendTexts = (...texts: string[]) => sendResult({ content: texts.map((text) => ({ type: "text", text })) });

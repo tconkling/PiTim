@@ -233,6 +233,36 @@ test("aborting the turn closes the diff and leaves the file unchanged", async ()
 	assert.deepEqual(ide.closedTabs, [diff.tabName]);
 });
 
+/** An accepted change waits for the IDE to return the user's edits. Esc ends that wait without writing anything. */
+test("aborting the turn ends the wait for a frozen IDE after accepting in pi", async () => {
+	const file = createFile("a.txt", "old\n");
+	const turn = new AbortController();
+
+	const writing = pi.write(file, "proposed\n", turn.signal);
+	await ide.nextDiff();
+	ide.freeze();
+	pi.press(YES);
+	// Gives the extension time to start waiting for the IDE.
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	turn.abort();
+
+	await assert.rejects(writing, { message: "Operation aborted" });
+	assert.equal(fs.readFileSync(file, "utf8"), "old\n");
+});
+
+/** A rejected change needs nothing from the IDE, so rejecting in pi doesn't wait for an answer from it. */
+test("rejecting in pi doesn't wait for a frozen IDE", async () => {
+	const file = createFile("a.txt", "old\n");
+
+	const writing = pi.write(file, "proposed\n");
+	await ide.nextDiff();
+	ide.freeze();
+	pi.press(NO);
+
+	await assert.rejects(writing, { message: "The user rejected this change and will tell you what to do differently. The file is unchanged." });
+	assert.equal(fs.readFileSync(file, "utf8"), "old\n");
+});
+
 /** Only the user's approval writes a change, so losing the IDE leaves the question open in pi. */
 test("a change still needs an answer in pi after the IDE crashes", async () => {
 	const file = createFile("a.txt", "old\n");

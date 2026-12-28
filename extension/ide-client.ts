@@ -149,6 +149,8 @@ class IdeConnection {
 	}
 
 	close(): void {
+		// A frozen IDE doesn't answer the closing handshake, so requests still waiting fail here.
+		this.failAll(new Error("IDE connection closed"));
 		this.ws.close();
 	}
 
@@ -196,7 +198,8 @@ class IdeConnection {
 export interface IdeReview {
 	verdict: Promise<ReviewVerdict>;
 	/**
-	 * Answers the diff from pi. An accepted diff returns what the IDE holds, including edits made there.
+	 * Answers the diff from pi. Accepting waits until the IDE returns what it holds, including edits made there.
+	 * Rejecting doesn't wait for the IDE.
 	 */
 	answer(accept: boolean): Promise<void>;
 }
@@ -223,7 +226,8 @@ export async function openReview(endpoint: IdeEndpoint, filePath: string, propos
 	const conn = await IdeConnection.open(endpoint);
 	const closeTab = () => conn.request("tools/call", { name: "close_tab", arguments: { tab_name: tabName } }).catch(() => {});
 	const onAbort = () => {
-		closeTab().finally(() => conn.close());
+		closeTab();
+		conn.close();
 	};
 	signal?.addEventListener("abort", onAbort, { once: true });
 
@@ -257,8 +261,14 @@ export async function openReview(endpoint: IdeEndpoint, filePath: string, propos
 	return {
 		verdict,
 		async answer(accept: boolean) {
+			if (!accept) {
+				closeTab();
+				answered!({ kind: "rejected" });
+				return;
+			}
 			try {
-				const result = await conn.request("tools/call", { name: "resolve_diff", arguments: { tab_name: tabName, verdict: accept ? "accept" : "reject" } });
+				// No timeout: only the IDE has the user's edits.
+				const result = await conn.request("tools/call", { name: "resolve_diff", arguments: { tab_name: tabName, verdict: "accept" } });
 				if (result?.content?.[0]?.text === "RESOLVED") {
 					return; // openDiff answers with the verdict
 				}
@@ -269,8 +279,8 @@ export async function openReview(endpoint: IdeEndpoint, filePath: string, propos
 				return;
 			}
 			// The user answered before the IDE finished opening the tab, so there are no edits to return.
-			answered!(accept ? { kind: "accepted", contents: proposed } : { kind: "rejected" });
-			await closeTab();
+			closeTab();
+			answered!({ kind: "accepted", contents: proposed });
 		},
 	};
 }

@@ -241,7 +241,12 @@ export default function (pi: ExtensionAPI) {
 						choice = first;
 						await review.answer(choice !== "no");
 						// The IDE returns the contents with the user's edits. Without the IDE there are none.
-						verdict = await review.verdict.catch(() => ({ kind: "accepted", contents: shown }));
+						verdict = await review.verdict.catch((e: Error) => {
+							if (signal?.aborted) {
+								throw e;
+							}
+							return { kind: "accepted", contents: shown };
+						});
 					} else {
 						verdict = first ?? { kind: "rejected" };
 					}
