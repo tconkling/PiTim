@@ -204,8 +204,8 @@ object Tools {
 
     /**
      * The errors and warnings the IDE shows for a file, or for the selected editor's file without `uri`, as
-     * `[{uri, diagnostics: [{message, severity, range}]}]`. For a file open in an editor this waits up to 5 s for
-     * the IDE to finish analysing it; a file open nowhere has no analysis, so it answers at once.
+     * `[{uri, diagnostics: [{message, severity, range}]}]`. Waits up to 5 s for the IDE to finish analyzing the file.
+     * The IDE only analyzes files that are visible in an editor, so for any other file this says that at once.
      */
     private fun getDiagnostics(server: IdeServer, args: JsonObject): CompletableFuture<JsonObject> {
         val project = server.project
@@ -221,9 +221,8 @@ object Tools {
                     done.complete(ok("File not found"))
                     return@invokeLater
                 }
-                val report = { done.complete(ok(diagnosticsJson(file, document, project))) }
-                if (!FileEditorManager.getInstance(project).isFileOpen(file)) {
-                    report()
+                if (file !in FileEditorManager.getInstance(project).selectedFiles) {
+                    done.complete(ok("Not analyzed: the IDE only analyzes files that are visible in an editor"))
                     return@invokeLater
                 }
                 val connection = project.messageBus.connect(server)
@@ -231,7 +230,10 @@ object Tools {
                     override fun daemonFinished(fileEditors: Collection<FileEditor>) {
                         if (runReadActionBlocking { DaemonCodeAnalyzerEx.getInstanceEx(project).isErrorAnalyzingFinished(psi) }) {
                             connection.disconnect()
-                            ApplicationManager.getApplication().invokeLater({ report() }, ModalityState.any())
+                            ApplicationManager.getApplication().invokeLater(
+                                { done.complete(ok(diagnosticsJson(file, document, project))) },
+                                ModalityState.any(),
+                            )
                         }
                     }
                 })
@@ -241,7 +243,7 @@ object Tools {
                     connection.disconnect()
                     ok("Timeout getting diagnostics")
                 }
-            }, ModalityState.any())
+            }, ModalityState.nonModal()) // `commitDocument` isn't allowed under `any()`
             done.exceptionally { ok("Timeout getting diagnostics") }
         }
     }

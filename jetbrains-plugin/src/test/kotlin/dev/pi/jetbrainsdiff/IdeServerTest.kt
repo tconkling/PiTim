@@ -222,6 +222,30 @@ class IdeServerTest {
         assertEquals("<a><b/></a>\n", Files.readString(file))
     }
 
+    /** The IDE hasn't analyzed a file that isn't open, so `getDiagnostics` says so. An empty list would mean no errors. */
+    @Test
+    fun `getDiagnostics says that a file that isn't open is not analyzed`() {
+        val file = createFile("unopened.xml", "<a>\n")
+
+        assertEquals(
+            listOf("Not analyzed: the IDE only analyzes files that are visible in an editor"),
+            pi.call("getDiagnostics", "uri" to "file://$file").await(),
+        )
+    }
+
+    /** The IDE doesn't analyze a file whose tab is behind another one, so `getDiagnostics` says so without waiting. */
+    @Test
+    fun `getDiagnostics says that a file in a background tab is not analyzed`() {
+        val file = createFile("background.xml", "<a>\n")
+        pi.call("openFile", "filePath" to file.toString()).await()
+        pi.call("openFile", "filePath" to createFile("front.xml", "<b/>\n").toString()).await()
+
+        assertEquals(
+            listOf("Not analyzed: the IDE only analyzes files that are visible in an editor"),
+            pi.call("getDiagnostics", "uri" to "file://$file").await(),
+        )
+    }
+
     /** `openFile` selects the requested text, and Claude Code hears about every new selection. */
     @Test
     fun `selecting text in a file sends the selection to Claude Code`() {
