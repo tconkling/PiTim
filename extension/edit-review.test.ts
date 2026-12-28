@@ -3,10 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
-import { stripVTControlCharacters } from "node:util";
-import { createEventBus, type ExtensionAPI, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { MockIde } from "./mock-ide.ts";
-import { isReadOnlyCommand } from "./read-only-bash.ts";
+import { CTRL_O, MockPi, SHIFT_TAB, waitUntil } from "./mock-pi.ts";
 
 // The extension resolves its lock directory from the home directory when it's imported.
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-diff-test-"));
@@ -19,11 +17,6 @@ const LOCK_DIR = path.join(home, ".pi", "ide");
 const YES = "1";
 const YES_FOR_SESSION = "2";
 const NO = "3";
-const CTRL_O = "\x0f";
-const ENTER = "\r";
-const ESC = "\x1b";
-const SHIFT_TAB = "\x1b[Z";
-const KEYBINDINGS: Record<string, string> = { "app.tools.expand": CTRL_O, "tui.select.confirm": ENTER, "tui.select.cancel": ESC };
 
 let project: string;
 let ide: MockIde;
@@ -36,145 +29,6 @@ beforeEach(async () => {
 });
 afterEach(() => ide.stop());
 after(() => fs.rmSync(home, { recursive: true, force: true }));
-
-/** pi with the given extensions loaded, and a user who can press keys in their prompts. */
-class MockPi {
-	turnAborted = false;
-	toolsExpanded = false;
-	activeTools = ["read", "bash", "edit", "write"];
-	readonly notifications: string[] = [];
-	private readonly tools = new Map<string, any>();
-	private readonly commands = new Map<string, any>();
-	private readonly handlers = new Map<string, Function>();
-	private readonly turn = new AbortController();
-	private cycleMode!: (ctx: any) => void;
-	private prompt: { handleInput(key: string): void; render(width: number): string[] } | undefined;
-	private readonly ctx = {
-		mode: "tui",
-		cwd: home,
-		signal: this.turn.signal,
-		abort: () => {
-			this.turnAborted = true;
-			this.turn.abort();
-		},
-		ui: {
-			setStatus() {},
-			notify: (message: string) => this.notifications.push(message),
-			theme: { appearance: "dark", fg: (_color: string, text: string) => text, style: (text: string) => text },
-			getToolsExpanded: () => this.toolsExpanded,
-			setToolsExpanded: (expanded: boolean) => (this.toolsExpanded = expanded),
-			custom: (createPrompt: Function) =>
-				new Promise((resolve) => {
-					const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
-					const keybindings = { matches: (key: string, id: string) => KEYBINDINGS[id] === key };
-					const close = (answer: unknown) => {
-						this.prompt = undefined;
-						resolve(answer);
-					};
-					this.prompt = createPrompt({ requestRender() {} }, theme, keybindings, close);
-				}),
-		},
-	};
-
-	constructor(extensions: ((pi: ExtensionAPI) => void)[]) {
-		const api = {
-			registerTool: (tool: any) => this.tools.set(tool.name, tool),
-			registerCommand: (name: string, command: any) => this.commands.set(name, command),
-			registerShortcut: (_key: string, { handler }: any) => (this.cycleMode = handler),
-			on: (event: string, handler: Function) => this.handlers.set(event, handler),
-			getActiveTools: () => this.activeTools,
-			setActiveTools: (names: string[]) => (this.activeTools = names),
-			getAllTools: () => [{ name: "docs_search", annotations: { readOnlyHint: true } }, { name: "docs_update" }],
-			events: createEventBus(),
-		};
-		extensions.forEach((extension) => extension(api as any));
-	}
-
-	/** Runs a slash command. */
-	runCommand(name: string, args: string): Promise<void> {
-		return this.commands.get(name).handler(args, this.ctx);
-	}
-
-	/** Runs pi's `write` tool and returns the text the model gets back. */
-	write(filePath: string, content: string, signal?: AbortSignal): Promise<string> {
-		return this.run("write", { path: filePath, content }, signal);
-	}
-
-	/** Runs pi's `edit` tool and returns the text the model gets back. */
-	edit(filePath: string, oldText: string, newText: string): Promise<string> {
-		return this.run("edit", { path: filePath, edits: [{ oldText, newText }] });
-	}
-
-	/** Runs the `exit_plan` tool and returns the text the model gets back. */
-	exitPlan(signal?: AbortSignal): Promise<string> {
-		return this.run("exit_plan", { plan: "1. Do it" }, signal);
-	}
-
-	/** Presses shift+tab in the editor: manual, plan, auto, manual. */
-	pressShiftTab(): void {
-		this.cycleMode(this.ctx);
-	}
-
-	/** Returns whether pi may run a tool call. */
-	async allows(toolName: string, input: object = {}): Promise<boolean> {
-		return !(await this.handlers.get("tool_call")!({ toolName, input }, this.ctx))?.block;
-	}
-
-	/** Returns the prompt sections of a run started now, given those of the previous one. */
-	startRun(sections: Record<string, string> = {}): Record<string, string> {
-		this.handlers.get("before_agent_start")!({ systemPromptOptions: { sections } }, this.ctx);
-		return sections;
-	}
-
-	/** Runs pi's `write` tool with its row in the transcript. `getRow` returns the row's lines as they are shown. */
-	writeWithRow(filePath: string, content: string): { writing: Promise<void>; getRow(): string[] } {
-		initTheme("dark");
-		const args = { path: filePath, content };
-		const tool = this.tools.get("write");
-		const row = new ToolExecutionComponent("write", "call-1", args, {}, tool, { requestRender() {} } as any, path.dirname(filePath));
-		row.setArgsComplete();
-		const showUpdate = (update: any) => row.updateResult({ ...update, isError: false }, true);
-		const writing = tool.execute("call-1", args, undefined, showUpdate, this.ctx).then(
-			(result: any) => row.updateResult({ ...result, isError: false }),
-			// Pi turns a tool's exception into a result without details.
-			(e: Error) => row.updateResult({ content: [{ type: "text", text: e.message }], isError: true }),
-		);
-		const getRow = () => row.render(120).map((line) => stripVTControlCharacters(line).trim()).filter((line) => line !== "");
-		return { writing, getRow };
-	}
-
-	/** Makes pi run without a terminal UI, as `pi -p` does. */
-	removeTerminal(): void {
-		this.ctx.mode = "print";
-	}
-
-	/** Returns the question pi is asking, waiting for it if necessary. */
-	async nextQuestion(): Promise<string> {
-		await waitUntil("pi to ask a question", () => this.prompt !== undefined);
-		return this.renderPrompt(200)[0];
-	}
-
-	/** Returns the lines of the open prompt in a terminal of the given width. */
-	renderPrompt(width: number): string[] {
-		return this.prompt!.render(width);
-	}
-
-	/** Presses the key of each character in turn. */
-	type(text: string): void {
-		for (const character of text) {
-			this.press(character);
-		}
-	}
-
-	press(key: string): void {
-		this.prompt!.handleInput(key);
-	}
-
-	private async run(tool: string, params: object, signal?: AbortSignal): Promise<string> {
-		const result = await this.tools.get(tool).execute("call-1", params, signal, undefined, this.ctx);
-		return result.content.map((part: { text: string }) => part.text).join("\n");
-	}
-}
 
 function createFile(name: string, contents: string): string {
 	const filePath = path.join(project, name);
@@ -422,91 +276,6 @@ test("shift+tab cycles from manual to plan, auto and back to manual", async () =
 	await writing;
 });
 
-/** The model can't see the footer, so the system prompt says when plan or auto mode is on. */
-test("the system prompt describes plan and auto mode while they're on", () => {
-	pi.pressShiftTab();
-	const sections = pi.startRun();
-	assert.match(sections.edit_mode, /^Plan mode is active/);
-	pi.pressShiftTab();
-	assert.deepEqual(pi.startRun(sections), { edit_mode: "Auto mode is on: edits apply without the user's review." });
-	pi.pressShiftTab();
-	assert.deepEqual(pi.startRun(sections), {});
-});
-
-/** Read-only calls run and file changes are blocked, both without a question. */
-test("plan mode allows read-only calls and blocks file changes", async () => {
-	pi.pressShiftTab();
-	assert.equal(await pi.allows("read"), true);
-	assert.equal(await pi.allows("docs_search"), true);
-	assert.equal(await pi.allows("bash", { command: "git status" }), true);
-	assert.equal(await pi.allows("write"), false);
-});
-
-/** A call that isn't known to be read-only runs if the user picks "Yes" by its number. */
-test("plan mode runs other calls after the user accepts them", async () => {
-	pi.pressShiftTab();
-
-	const running = pi.allows("docs_update", { page: 1 });
-	await pi.nextQuestion();
-	assert.deepEqual(pi.renderPrompt(80), [
-		"Plan mode: allow this call? It may not be read-only.",
-		'docs_update {"page":1}',
-		"",
-		"> 1. Yes",
-		"  2. No, and tell pi what to do differently (esc)",
-		"",
-		"1-2 or ↑↓ enter to answer",
-	]);
-	pi.press("1");
-
-	assert.equal(await running, true);
-});
-
-/** Rejecting a call stops the turn, so the calls proposed with it are blocked without a question. */
-test("rejecting a call in plan mode stops the turn and blocks the next call", async () => {
-	pi.pressShiftTab();
-
-	const running = pi.allows("bash", { command: "npm test" });
-	await pi.nextQuestion();
-	pi.press("2");
-
-	assert.equal(await running, false);
-	assert.equal(pi.turnAborted, true);
-	assert.equal(await pi.allows("bash", { command: "npm install" }), false);
-});
-
-/** The user needs to see all of a command before allowing it, whatever its length or contents. */
-test("the plan mode question wraps long commands and shows control characters", async () => {
-	pi.pressShiftTab();
-
-	const running = pi.allows("bash", { command: "npm install one two three\nrm a\r\x1b[2Kls" });
-	await pi.nextQuestion();
-	assert.deepEqual(pi.renderPrompt(20).slice(1, 5), ["npm install one two", "three", "rm a [2Kls", ""]);
-	pi.press(ESC);
-
-	assert.equal(await running, false);
-});
-
-/** Shift+Tab accepts in other prompts. Here it could run a command by accident, so it does nothing. */
-test("shift+tab doesn't answer the plan mode question", async () => {
-	pi.pressShiftTab();
-
-	const running = pi.allows("bash", { command: "npm test" });
-	await pi.nextQuestion();
-	pi.press(SHIFT_TAB);
-	pi.press("2");
-
-	assert.equal(await running, false);
-});
-
-/** The model can ask for approval of a plan only while there's a plan mode to leave. */
-test("exit_plan is active only in plan mode", () => {
-	pi.pressShiftTab();
-	assert.deepEqual(pi.activeTools, ["read", "bash", "edit", "write", "exit_plan"]);
-	pi.pressShiftTab();
-	assert.deepEqual(pi.activeTools, ["read", "bash", "edit", "write"]);
-});
-
 /** Approving a plan with the first answer lets edits through without review. */
 test("approving a plan with auto-accept switches to auto mode", async () => {
 	const file = createFile("a.txt", "old\n");
@@ -538,122 +307,6 @@ test("approving a plan with manual approval switches to manual mode", async () =
 	const writing = pi.write(file, "new\n");
 	(await ide.nextDiff()).accept();
 	await writing;
-});
-
-/** Feedback goes to the model in the same turn, so it can revise the plan, and files stay protected. */
-test("typing what to change sends the feedback in plan mode", async () => {
-	pi.pressShiftTab();
-
-	const exiting = pi.exitPlan();
-	await pi.nextQuestion();
-	// The first 3 moves to the text field. The digits and letters after it are text, including the list's own keys.
-	pi.type("3keep 1 job");
-	pi.press(ENTER);
-
-	assert.equal(
-		await exiting,
-		"The user wants changes to the plan. Plan mode is still active. Revise the plan and call exit_plan again. Their feedback:\nkeep 1 job",
-	);
-	assert.equal(pi.turnAborted, false);
-	assert.equal(await pi.allows("write"), false);
-});
-
-/** Shift+Tab approves the plan and passes on what the user typed about it. */
-test("shift+tab in the text field approves the plan with the feedback", async () => {
-	pi.pressShiftTab();
-
-	const exiting = pi.exitPlan();
-	await pi.nextQuestion();
-	pi.type("3use tabs");
-	pi.press(SHIFT_TAB);
-
-	assert.equal(
-		await exiting,
-		"The user approved the plan. Plan mode is off. Auto mode is on: edits apply without the user's review. Carry out the plan with this feedback:\nuse tabs",
-	);
-	assert.equal(await pi.allows("write"), true);
-});
-
-/** Enter in an empty text field has no feedback to send, so the question stays open. */
-test("enter in the empty text field keeps asking", async () => {
-	pi.pressShiftTab();
-
-	const exiting = pi.exitPlan();
-	await pi.nextQuestion();
-	pi.press("3");
-	pi.press(ENTER);
-	pi.type("shorter");
-	pi.press(ENTER);
-
-	assert.equal(
-		await exiting,
-		"The user wants changes to the plan. Plan mode is still active. Revise the plan and call exit_plan again. Their feedback:\nshorter",
-	);
-});
-
-/** Esc stops the turn, so the user can say what to change in the editor, and files stay protected. */
-test("esc on a plan stops the turn in plan mode", async () => {
-	pi.pressShiftTab();
-
-	const exiting = pi.exitPlan();
-	await pi.nextQuestion();
-	pi.press(ESC);
-
-	await assert.rejects(exiting, { message: "The user wants to keep planning and will tell you what to change. Plan mode is still active." });
-	assert.equal(pi.turnAborted, true);
-	assert.equal(await pi.allows("write"), false);
-});
-
-/** Leaving plan mode with shift+tab isn't approval of a plan the user hasn't been asked about. */
-test("a plan finished after leaving plan mode isn't approved", async () => {
-	await assert.rejects(pi.exitPlan(), {
-		message: "The user left plan mode before seeing the approval prompt. Ask them whether to carry out this plan.",
-	});
-});
-
-/** Aborting the turn closes the approval prompt without approving the plan. */
-test("aborting the turn while a plan waits for approval keeps plan mode", async () => {
-	pi.pressShiftTab();
-	const turn = new AbortController();
-
-	const exiting = pi.exitPlan(turn.signal);
-	await pi.nextQuestion();
-	turn.abort();
-
-	await assert.rejects(exiting, { message: "Operation aborted" });
-	assert.equal(await pi.allows("write"), false);
-});
-
-test("only commands that can't write count as read-only", () => {
-	for (const command of [
-		"ls -la 2>/dev/null | head -5",
-		"cd src && rg 'a|b;c' . 2>&1",
-		"git -C /tmp log --oneline; git diff",
-		"sed -n 1,20p a.txt",
-		"find . -name '*.ts'",
-	]) {
-		assert.equal(isReadOnlyCommand(command), true, command);
-	}
-	for (const command of [
-		"",
-		"echo hi > a.txt",
-		"echo hi >/dev/null2",
-		"cat $(rm a)",
-		'echo "`rm a`"',
-		"ls; rm a",
-		"ls\nrm a",
-		"ls & rm a",
-		"find . -delete",
-		"find . -exec rm {} +",
-		"sed -i s/a/b/ a.txt",
-		"sed -n 1p -i a.txt",
-		"git branch -D main",
-		"git diff --output=a.txt",
-		"env rm a",
-		"FOO=1 rm a",
-	]) {
-		assert.equal(isReadOnlyCommand(command), false, command);
-	}
 });
 
 /** Esc in pi cancels the change and closes its diff. */
@@ -891,12 +544,3 @@ test("the diff opens in the window with the most specific workspace folder", asy
 		nestedIde.stop();
 	}
 });
-
-/** Waits until `condition` holds, or fails with the `event` that didn't happen. */
-async function waitUntil(event: string, condition: () => boolean): Promise<void> {
-	const deadline = Date.now() + 2000;
-	while (!condition()) {
-		assert.ok(Date.now() < deadline, `Timed out waiting for ${event}`);
-		await new Promise((resolve) => setTimeout(resolve, 5));
-	}
-}

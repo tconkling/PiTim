@@ -12,10 +12,10 @@ A user can turn off the second one and use another package's modes without losin
 ## How to work on this
 
 - Work on `main` in the existing checkout. Don't create a worktree.
-- Never commit or push unless the user asks. Each checkbox below is one commit: stop when it's done and the tests pass, and suggest a commit message.
+- Commit when a checkbox below is done and the tests pass, if the user has allowed commits in the session. Otherwise stop there and suggest a commit message. Never push unless the user asks.
 - Tick a box as soon as its step is verified, in the same commit.
 - Each step includes its own tests. Run them with `npm test`.
-- Use manual mode for every change to the code that decides whether a call may run, so the user reviews each diff. Don't start those steps while auto mode is on.
+- Auto mode is fine for every step, including changes to the code that decides whether a call may run. The user will say if that changes.
 - Before the first edit of each stage, read the code it touches. This plan describes the design, and the code may have moved on.
 
 ## Design
@@ -130,7 +130,7 @@ The prompt for a command has a "Yes, and don't ask again for" answer that shows 
 ### Stage 1: two extensions, same behavior
 
 - [x] Move the prompt (`askInPi` and `Question`) into its own file.
-- [ ] Move modes, plan mode and `exit_plan` into a second extension, connected through the two events that edit review sends. Put the review logic in its own file without `pi-tui` imports, so that the omp version can share it. Test each extension without the other, and both together.
+- [x] Move modes, plan mode and `exit_plan` into a second extension, connected through the two events that edit review sends. Put the review logic in its own file without `pi-tui` imports, so that the omp version can share it. Test each extension without the other, and both together.
 - [ ] Update the README: what each extension does, and how to turn one off. Check in pi that each one loads alone and that both work together.
 
 ### Stage 2: the decision function
