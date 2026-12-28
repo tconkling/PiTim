@@ -1,5 +1,6 @@
 package dev.pi.jetbrainsdiff
 
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.diff.chains.SimpleDiffRequestChain
 import com.intellij.diff.contents.DocumentContent
@@ -18,9 +19,13 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.IOException
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.WebSocket
 import java.net.http.WebSocketHandshakeException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -192,6 +197,29 @@ class IdeServerTest {
                 """,
             )
             assertEquals(expected, claude.nextNotification())
+        }
+    }
+
+    /** Messages are sent from the UI thread, so sending returns even if the agent has stopped reading its socket. */
+    @Test
+    fun `sending to an agent that has stopped reading returns`() {
+        // A listener that never calls `request` receives nothing, which leaves the messages in the socket's buffers.
+        val neverReads = object : WebSocket.Listener {
+            override fun onOpen(webSocket: WebSocket) {}
+        }
+        val stalled = HttpClient.newHttpClient().newWebSocketBuilder()
+            .header(Flavor.CLAUDE.authHeader, TestClient.readAuthToken(server, Flavor.CLAUDE))
+            .subprotocols("mcp")
+            .buildAsync(URI("ws://127.0.0.1:${server.port(Flavor.CLAUDE)}/"), neverReads)
+            .await()
+        try {
+            waitUntil("the agent to connect") { server.endpoint(Flavor.CLAUDE)!!.hasClients }
+            // Far more than the socket's buffers hold.
+            val params = JsonObject().apply { addProperty("text", "x".repeat(64 * 1024 * 1024)) }
+
+            CompletableFuture.runAsync { server.notifyClaude("selection_changed", params) }.await()
+        } finally {
+            stalled.abort()
         }
     }
 

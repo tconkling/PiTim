@@ -83,7 +83,7 @@ internal class TestClient(server: IdeServer, flavor: Flavor, authToken: String =
     }
 
     companion object {
-        private fun readAuthToken(server: IdeServer, flavor: Flavor): String {
+        fun readAuthToken(server: IdeServer, flavor: Flavor): String {
             val lockFile = flavor.lockDir.resolve("${server.port(flavor)}.lock")
             return JsonParser.parseString(Files.readString(lockFile)).asJsonObject.get("authToken").asString
         }

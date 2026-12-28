@@ -26,6 +26,9 @@ class McpConnection(private val ws: WebSocket, private val server: IdeServer, pr
     private val ownedDiffs = HashSet<Review>()
     private var pingTask: ScheduledFuture<*>? = null
 
+    // A write blocks while the client isn't reading, e.g. when it's suspended. On the UI thread that would freeze the IDE.
+    private val sendQueue = AppExecutorUtil.createBoundedApplicationPoolExecutor("ide-connection-send", 1)
+
     @Volatile
     private var lastHeardNanos = System.nanoTime()
 
@@ -173,13 +176,19 @@ class McpConnection(private val ws: WebSocket, private val server: IdeServer, pr
         })
     }
 
+    /**
+     * Queues `message` to be written on a background thread, after the messages queued before it.
+     */
     private fun send(message: JsonObject) {
-        if (ws.isClosed) return
-        try {
-            ws.send(IdeServer.GSON.toJson(message))
-        } catch (e: IOException) {
-            LOG.debug("ide server: send failed", e)
-            close()
+        sendQueue.execute {
+            if (!ws.isClosed) {
+                try {
+                    ws.send(IdeServer.GSON.toJson(message))
+                } catch (e: IOException) {
+                    LOG.debug("ide server: send failed", e)
+                    close()
+                }
+            }
         }
     }
 
