@@ -33,7 +33,7 @@ The extension replaces pi's `edit` and `write` tools with the built-in ones plus
 - **Accept**, in either place: writes the contents the IDE returns, including your edits in the diff. If you edited, the tool result includes a patch from the model's proposal to what you accepted.
 - **Accept, after the file changed on disk during the review**: applies the accepted change to the file's current contents and tells the model that the file changed. If both changes touch the same or adjacent lines, the tool fails, the file keeps what is on disk, and the error includes the change you accepted so the model can propose it again.
 - **Reject, or close the tab**: the tool fails with "The user rejected this change", and the file is unchanged.
-- **The IDE goes away while a diff waits**: the prompt in pi stays open, and only your answer there writes the change. Without a terminal UI the tool fails and the file is unchanged.
+- **The IDE goes away while a diff waits**: the prompt in pi stays open, and only your answer there writes the change. If you had already accepted in pi and the IDE hadn't returned your edits yet, the tool fails, the file is unchanged, and the model is told to propose the change again. Without a terminal UI the tool fails and the file is unchanged.
 
 A `write` to a new file creates its directories only after you accept.
 

@@ -278,6 +278,25 @@ test("a change still needs an answer in pi after the IDE crashes", async () => {
 	assert.equal(fs.readFileSync(file, "utf8"), "proposed\n");
 });
 
+/** Only the IDE has the user's edits, so an accepted change isn't written if the IDE disconnects before returning them. */
+test("an accepted change isn't written when the IDE crashes before returning the edits", async () => {
+	const file = createFile("a.txt", "old\n");
+
+	const writing = pi.write(file, "proposed\n");
+	(await ide.nextDiff()).contents = "edited\n";
+	ide.freeze();
+	pi.press(YES);
+	// Gives the extension time to start waiting for the IDE.
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	ide.crash();
+
+	await assert.rejects(writing, {
+		message:
+			"The user accepted this change, but the IDE disconnected before returning their edits. The file is unchanged. Propose the change again.",
+	});
+	assert.equal(fs.readFileSync(file, "utf8"), "old\n");
+});
+
 /** With nested projects open, a file is reviewed in the window of the innermost one. */
 test("the diff opens in the window with the most specific workspace folder", async () => {
 	const nested = path.join(project, "nested");

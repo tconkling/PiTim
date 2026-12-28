@@ -216,9 +216,15 @@ export default function (pi: ExtensionAPI) {
 				}
 
 				// From here on only the user's approval writes the change. If the IDE fails, the prompt in pi stays open.
+				let choice: Choice | undefined;
+				let ideLost = false;
 				const verdictInIde = review.verdict.catch((e: Error): Promise<ReviewVerdict> => {
+					ideLost = true;
 					if (signal?.aborted) {
 						throw e;
+					}
+					if (choice !== undefined) {
+						return new Promise(() => {}); // the user has answered in pi, which handles the failure below
 					}
 					if (ctx.mode !== "tui") {
 						throw new Error(`The IDE review failed (${e.message}). The file is unchanged.`);
@@ -229,7 +235,6 @@ export default function (pi: ExtensionAPI) {
 				const dismiss = new AbortController();
 				const onAbort = () => dismiss.abort();
 				signal?.addEventListener("abort", onAbort, { once: true });
-				let choice: Choice | undefined;
 				let verdict: ReviewVerdict;
 				try {
 					const asked = askInPi(ctx, `Apply this change to ${path.basename(filePath)}? (also open in ${ide.ideName})`, dismiss.signal);
@@ -239,14 +244,21 @@ export default function (pi: ExtensionAPI) {
 					}
 					if (typeof first === "string") {
 						choice = first;
-						await review.answer(choice !== "no");
-						// The IDE returns the contents with the user's edits. Without the IDE there are none.
-						verdict = await review.verdict.catch((e: Error) => {
-							if (signal?.aborted) {
-								throw e;
-							}
-							return { kind: "accepted", contents: shown };
-						});
+						if (ideLost) {
+							// The user was told that the diff is gone, so "yes" accepts the proposal as it is.
+							verdict = choice === "no" ? { kind: "rejected" } : { kind: "accepted", contents: shown };
+						} else {
+							await review.answer(choice !== "no");
+							// The IDE returns the contents with the user's edits.
+							verdict = await review.verdict.catch((e: Error) => {
+								if (signal?.aborted) {
+									throw e;
+								}
+								throw new Error(
+									"The user accepted this change, but the IDE disconnected before returning their edits. The file is unchanged. Propose the change again.",
+								);
+							});
+						}
 					} else {
 						verdict = first ?? { kind: "rejected" };
 					}
