@@ -30,6 +30,7 @@ import java.net.http.WebSocket
 import java.net.http.WebSocketHandshakeException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
@@ -277,6 +278,14 @@ class IdeServerTest {
         } finally {
             Disposer.dispose(starting)
         }
+    }
+
+    /** The lock file holds the auth token, so only its owner can read it. */
+    @Test
+    fun `only the owner can read a lock file`() {
+        val lockFile = Flavor.PI.lockDir.resolve("${server.port(Flavor.PI)}.lock")
+
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(lockFile)))
     }
 
     /** An IDE that crashed leaves its lock file behind. Lock files of running IDEs stay. */

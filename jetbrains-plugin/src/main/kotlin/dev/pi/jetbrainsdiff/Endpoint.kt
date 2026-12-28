@@ -103,11 +103,14 @@ class Endpoint(val flavor: Flavor, private val server: IdeServer) {
             Files.createDirectories(flavor.lockDir)
             val target = flavor.lockDir.resolve("$port.lock")
             val tmp = flavor.lockDir.resolve("$port.lock.tmp")
-            Files.writeString(tmp, IdeServer.GSON.toJson(json))
+            // Only the owner may read the file from the moment it exists, because it holds the auth token.
+            Files.deleteIfExists(tmp)
             try {
-                Files.setPosixFilePermissions(tmp, PosixFilePermissions.fromString("rw-------"))
+                Files.createFile(tmp, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
             } catch (_: UnsupportedOperationException) {
+                // Windows has no POSIX permissions. `writeString` creates the file.
             }
+            Files.writeString(tmp, IdeServer.GSON.toJson(json))
             Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             lockFile = target
         } catch (e: IOException) {
