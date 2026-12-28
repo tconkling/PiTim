@@ -77,6 +77,8 @@ A change to these files applies right away. Allow rules from a repository's `set
 | `Read(.env)`, `Edit(src/**)` | Files, by gitignore pattern. Only in deny and ask rules. |
 | `mcp__github__get_issue`, `mcp__github` | One MCP tool, every tool of a server |
 
+In a gitignore pattern, `[slug]` stands for one of the letters in it. To match a folder called `[slug]`, write `\[slug\]`, with each backslash doubled in JSON: `"Edit(app/\\[slug\\]/**)"`.
+
 Each command of a line such as `npm test && git push` is checked by itself. A command that can't be checked, such as one with `$(...)` or `> file`, asks in manual mode. If you have any deny or ask rules for `Bash`, it asks in auto mode too.
 
 In manual mode, "Yes, and don't ask again for" adds the rules it shows to `settings.local.json`, where Claude Code uses them too. If git doesn't ignore that file yet, add it to `.gitignore`.

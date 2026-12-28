@@ -83,6 +83,16 @@ function getExpression(segments: string[], isAnchored: boolean): RegExp {
 	return new RegExp(`^${source}(?:/.*)?$`, "s");
 }
 
+/** Returns whether a pattern can be matched. One with a range in the wrong order, such as `[z-a]`, can't. */
+export function isValidPattern(pattern: string): boolean {
+	try {
+		getExpression(pattern.toLowerCase().split("/"), true);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /** Returns whether the pattern of a deny or ask rule for `Read` or `Edit` matches any of a file's paths. */
 export function matchesPath(pattern: string, filePaths: string[], { cwd, settingsDir }: PatternBases): boolean {
 	let base = cwd;

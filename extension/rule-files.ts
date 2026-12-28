@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isValidPattern } from "./path-rules.ts";
 import { parseRule, type PermissionRule, type PermissionRules, RULE_NAMES } from "./permissions.ts";
 
 export interface LoadedRules {
@@ -65,7 +66,12 @@ function getProblem(text: string, rule: PermissionRule | undefined): string | un
 			return /^(command|description|run_in_background|timeout)\s*:(?!\*$)/.test(pattern) ? "rules for parameters aren't supported" : undefined;
 		case "Edit":
 		case "Read":
-			return pattern.startsWith("!") ? "exceptions aren't supported" : undefined;
+			if (pattern.startsWith("!")) {
+				return "exceptions aren't supported";
+			}
+			return isValidPattern(pattern)
+				? undefined
+				: "its brackets aren't a valid character range. To match a name with brackets, write \\[ and \\]";
 		case "Write":
 			return `use ${text.trim().replace("Write", "Edit")} instead`;
 		case "Glob":

@@ -226,6 +226,7 @@ test("deny and ask rules without effect give a warning", () => {
 		"Write(a/**)": "use Edit(a/**) instead",
 		"Grep(a/**)": "use Read(a/**) instead",
 		"Read(!a)": "exceptions aren't supported",
+		"Edit(app/[user-id]/**)": "its brackets aren't a valid character range. To match a name with brackets, write \\[ and \\]",
 		"WebFetch(domain:example.com)": "patterns for WebFetch aren't supported",
 		WebSearch: "pi has no such tool",
 	};
