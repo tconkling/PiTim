@@ -182,6 +182,8 @@ function askInPi(ctx: ExtensionContext, title: string, dismiss: AbortSignal): Pr
 
 export default function (pi: ExtensionAPI) {
 	let enabled = true;
+	// Accepts each diff that is waiting for the user, as if they had answered "yes" in its prompt.
+	const acceptOpenDiffs = new Set<() => void>();
 
 	const plainWrite = async (filePath: string, content: string) => {
 		await mkdir(path.dirname(filePath), { recursive: true });
@@ -234,11 +236,18 @@ export default function (pi: ExtensionAPI) {
 				});
 				const dismiss = new AbortController();
 				const onAbort = () => dismiss.abort();
+				let acceptDiff!: () => void;
+				const acceptedForSession = new Promise<Choice>((resolve) => (acceptDiff = () => resolve("yes")));
+				acceptOpenDiffs.add(acceptDiff);
+				if (!enabled) {
+					acceptDiff(); // review was turned off while this diff was opening
+				}
 				signal?.addEventListener("abort", onAbort, { once: true });
 				let verdict: ReviewVerdict;
 				try {
 					const asked = askInPi(ctx, `Apply this change to ${path.basename(filePath)}? (also open in ${ide.ideName})`, dismiss.signal);
-					const first = await Promise.race([verdictInIde, asked]);
+					const first = await Promise.race([verdictInIde, asked, acceptedForSession]);
+					dismiss.abort();
 					if (signal?.aborted) {
 						throw new Error("Operation aborted");
 					}
@@ -264,10 +273,12 @@ export default function (pi: ExtensionAPI) {
 					}
 				} finally {
 					signal?.removeEventListener("abort", onAbort);
+					acceptOpenDiffs.delete(acceptDiff);
 					dismiss.abort();
 				}
 				if (choice === "always") {
 					enabled = false;
+					acceptOpenDiffs.forEach((accept) => accept());
 					ctx.ui.notify("Edits are applied without review for the rest of this session. /ide-diff on turns review back on.", "info");
 				}
 				if (choice === "no") {

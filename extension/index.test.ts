@@ -218,6 +218,22 @@ test("accepting for the session writes later changes without a diff", async () =
 	assert.equal(fs.readFileSync(file, "utf8"), "second\n");
 });
 
+/** "Don't ask again" also accepts the diffs that are already open, with the edits the user made in them. */
+test("accepting for the session accepts the other open diffs", async () => {
+	const first = createFile("first.txt", "old\n");
+	const second = createFile("second.txt", "old\n");
+	const firstWrite = pi.write(first, "first proposal\n");
+	(await ide.nextDiff()).contents = "first edited\n";
+	const secondWrite = pi.write(second, "second proposal\n");
+	await ide.nextDiff();
+
+	pi.press(YES_FOR_SESSION);
+	await Promise.all([firstWrite, secondWrite]);
+
+	assert.equal(fs.readFileSync(first, "utf8"), "first edited\n");
+	assert.equal(fs.readFileSync(second, "utf8"), "second proposal\n");
+});
+
 /** Esc in pi cancels the change and closes its diff. */
 test("aborting the turn closes the diff and leaves the file unchanged", async () => {
 	const file = createFile("a.txt", "old\n");

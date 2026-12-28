@@ -22,7 +22,7 @@ pi -e path/to/PiJetBrainsDiff
 
 or add the directory to `extensions` in `~/.pi/agent/settings.json`. `/ide-diff` reports which IDE window is in use; `/ide-diff off` and `/ide-diff on` toggle review for the session.
 
-Answer a diff in the IDE or in pi's prompt, whichever is closer. In pi, 1 accepts, 2 accepts and turns review off for the session, and 3 or Esc rejects and stops the turn so you can say what to do instead.
+Answer a diff in the IDE or in pi's prompt, whichever is closer. In pi, 1 accepts, 2 accepts this and every other open diff and turns review off for the session, and 3 or Esc rejects and stops the turn so you can say what to do instead.
 
 Edits are written directly, as they would be without the extension, when no IDE window's project holds the file or the IDE can't be reached.
 
