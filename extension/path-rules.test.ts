@@ -9,14 +9,13 @@ import { getToolPaths, matchesPath } from "./path-rules.ts";
 const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-path-rules-test-")));
 process.env.HOME = home;
 const cwd = path.join(home, "project");
-const settingsDir = path.join(home, ".claude");
 fs.mkdirSync(path.join(cwd, "secrets"), { recursive: true });
 fs.symlinkSync(path.join(cwd, "secrets"), path.join(home, "link"));
 after(() => fs.rmSync(home, { recursive: true, force: true }));
 
 /** Asserts which paths a rule matches and which it doesn't. Relative ones are in `cwd`. */
 function assertMatches(pattern: string, matching: string[], notMatching: string[]): void {
-	const matches = (requested: string) => matchesPath(pattern, getToolPaths(requested, cwd), { cwd, settingsDir });
+	const matches = (requested: string) => matchesPath(pattern, getToolPaths(requested, cwd), cwd);
 	for (const requested of matching) {
 		assert.equal(matches(requested), true, `${pattern} should match ${requested}`);
 	}
@@ -25,16 +24,16 @@ function assertMatches(pattern: string, matching: string[], notMatching: string[
 	}
 }
 
-/** The start of a pattern says which directory it's relative to, as in Claude Code's documentation. */
+/** `//` stands for the root of the file system and `~/` for the home directory. Every other pattern starts from `patternDir`. */
 test("patterns are relative to the directory their start stands for", () => {
 	assertMatches("//etc/*.conf", ["/etc/a.conf"], ["etc/a.conf", "/etc/a/b.conf"]);
 	assertMatches("~/.zshrc", ["~/.zshrc", path.join(home, ".zshrc")], ["~/a/.zshrc", ".zshrc"]);
-	assertMatches("/a.txt", ["~/.claude/a.txt"], ["a.txt", "/a.txt"]);
+	assertMatches("/a.txt", ["a.txt"], ["a/a.txt", "/a.txt"]);
 	assertMatches("./a/b.txt", ["a/b.txt"], ["c/a/b.txt", "~/a/b.txt"]);
 	assertMatches("//**/.env", ["/.env", "/a/b/.env", ".env"], ["/a/.env2"]);
 });
 
-/** A pattern without a directory, or with one before `/**`, matches at any depth below the current directory. */
+/** A pattern without a directory, or with one before `/**`, matches at any depth below `patternDir`. */
 test("deny and ask patterns match at the depth that Claude Code documents", () => {
 	assertMatches(".env", [".env", "a/b/.env"], ["~/.env", "a.env"]);
 	assertMatches("src/**", ["src/a.ts", "vendor/src/b/c.ts", "src"], ["src2/a.ts"]);

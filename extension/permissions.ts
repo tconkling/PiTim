@@ -10,14 +10,14 @@ export const EXIT_PLAN_TOOL = "exit_plan";
 
 /** A permission rule such as `Bash(npm test *)`. */
 export interface PermissionRule {
-	// As written in the settings file.
+	// As written in the rule file.
 	text: string;
 	// The part before the parentheses.
 	toolName: string;
 	// The part in the parentheses. Absent if the rule covers every use of the tool.
 	pattern?: string;
-	// The directory that `/path` patterns start from.
-	settingsDir: string;
+	// The directory that patterns such as `src/**` and `/src/**` start from.
+	patternDir: string;
 }
 
 export interface PermissionRules {
@@ -71,13 +71,13 @@ export const RULE_NAMES: Record<string, string[]> = {
 const READ_ONLY_TOOLS = new Set(["codemode", "find", "grep", "ls", "read", "tool_search"]);
 
 /** Returns the parts of a rule, or undefined if it isn't one. */
-export function parseRule(text: string, settingsDir: string): PermissionRule | undefined {
+export function parseRule(text: string, patternDir: string): PermissionRule | undefined {
 	const match = /^([^()\s]+)(?:\((.+)\))?$/s.exec(text.trim());
 	if (match === null) {
 		return undefined;
 	}
 	const [, toolName, pattern] = match;
-	return { text, toolName, settingsDir, ...(pattern === undefined || pattern === "*" ? {} : { pattern }) };
+	return { text, toolName, patternDir, ...(pattern === undefined || pattern === "*" ? {} : { pattern }) };
 }
 
 /** Returns the patterns of the rules for `Bash`. */
@@ -97,14 +97,14 @@ function getCallPaths({ input }: ToolCall, cwd: string): string[] {
 
 /** Returns whether a deny or ask rule matches a call, or undefined if a match can't be ruled out. */
 function matchesCall(rule: PermissionRule, call: ToolCall, cwd: string, ruleNames: string[]): boolean | undefined {
-	const { toolName, pattern, settingsDir } = rule;
+	const { toolName, pattern, patternDir } = rule;
 	if (toolName === "Bash" && call.toolName === "bash") {
 		return matchesAnyCommand([pattern ?? EVERY_COMMAND], String(call.input.command));
 	}
 	if (pattern === undefined) {
 		return toolName === call.toolName || ruleNames.includes(toolName) || matchesMcpTool(toolName, call.toolName);
 	}
-	return toolName === ruleNames[0] && matchesPath(pattern, getCallPaths(call, cwd), { cwd, settingsDir });
+	return toolName === ruleNames[0] && matchesPath(pattern, getCallPaths(call, cwd), patternDir);
 }
 
 /** Returns whether a call is known to only read. False means unknown. */

@@ -21,7 +21,7 @@ function parseRules(texts: string[] = []): PermissionRule[] {
 	return texts.map((text) => parseRule(text, "/project")!);
 }
 
-/** Asserts the decision about a call in each mode. The rules are written as in a settings file. */
+/** Asserts the decision about a call in each mode. The rules are written as in a rule file. */
 function assertDecisions(
 	[toolName, input]: [string, Record<string, unknown>],
 	rules: { allow?: string[]; ask?: string[]; deny?: string[] },
@@ -34,7 +34,7 @@ function assertDecisions(
 				mode,
 				rules: { allow: parseRules(rules.allow), ask: parseRules(rules.ask), deny: parseRules(rules.deny) },
 				cwd: "/project",
-				protectedPaths: ["/project/.claude/settings.json", "/extension"],
+				protectedPaths: ["/project/.pi/permissions.json", "/extension"],
 			},
 		);
 		assert.deepEqual(decision, expected[mode], `${toolName} ${JSON.stringify(input)} in ${mode} mode`);
@@ -83,10 +83,10 @@ test("a deny rule blocks a call in every mode, whatever the other rules say", ()
 
 /** Changing these files would change what is allowed, so auto mode asks too. */
 test("editing a file that controls permissions asks in auto mode", () => {
-	for (const path of [".claude/settings.json", "/extension/modes.ts"]) {
+	for (const path of [".pi/permissions.json", "/extension/modes.ts"]) {
 		assertDecisions(["edit", { path }], {}, { plan: DENY_PLAN_EDIT, auto: ASK_PROTECTED, manual: ASK_PROTECTED });
 	}
-	assertDecisions(["read", { path: ".claude/settings.json" }], {}, { plan: ALLOW, auto: ALLOW, manual: ALLOW });
+	assertDecisions(["read", { path: ".pi/permissions.json" }], {}, { plan: ALLOW, auto: ALLOW, manual: ALLOW });
 });
 
 test("an ask rule asks in every mode, except that plan mode still blocks edits", () => {
@@ -139,8 +139,8 @@ test("rules for file tools cover pi's tools of that kind", () => {
 });
 
 test("a rule has a tool name and an optional pattern", () => {
-	assert.deepEqual(parseRule(" Bash(echo (a) *) ", "/s"), { text: " Bash(echo (a) *) ", toolName: "Bash", pattern: "echo (a) *", settingsDir: "/s" });
-	assert.deepEqual(parseRule("Bash(*)", "/s"), { text: "Bash(*)", toolName: "Bash", settingsDir: "/s" });
+	assert.deepEqual(parseRule(" Bash(echo (a) *) ", "/s"), { text: " Bash(echo (a) *) ", toolName: "Bash", pattern: "echo (a) *", patternDir: "/s" });
+	assert.deepEqual(parseRule("Bash(*)", "/s"), { text: "Bash(*)", toolName: "Bash", patternDir: "/s" });
 	for (const text of ["", "Bash()", "Bash(a", "Stop Task"]) {
 		assert.equal(parseRule(text, "/s"), undefined, text);
 	}

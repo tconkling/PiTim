@@ -19,11 +19,11 @@ beforeEach(() => {
 });
 after(() => fs.rmSync(testDir, { recursive: true, force: true }));
 
-/** Saves permission rules in the user's settings and returns the path of the file. */
-function writeRules(permissions: object): string {
-	const filePath = path.join(home, ".claude", "settings.json");
+/** Writes the general rule file and returns its path. */
+function writeRules(lists: object): string {
+	const filePath = path.join(home, ".pi", "agent", "permissions.json");
 	fs.mkdirSync(path.dirname(filePath), { recursive: true });
-	fs.writeFileSync(filePath, JSON.stringify({ permissions }));
+	fs.writeFileSync(filePath, JSON.stringify(lists));
 	return filePath;
 }
 
@@ -45,7 +45,7 @@ test("manual mode asks about calls that aren't read-only or allowed", async () =
 	assert.equal(pi.turnAborted, true);
 });
 
-/** The answer names each rule in full, because it applies from then on, in Claude Code too. */
+/** The answer shows each rule in full, because it applies from then on. */
 test("the second answer saves rules, so that the same command runs without a question", async () => {
 	execFileSync("git", ["-C", home, "init", "--quiet"]);
 	pi = new MockPi([modes]);
@@ -63,8 +63,8 @@ test("the second answer saves rules, so that the same command runs without a que
 	pi.press("2");
 	assert.equal(await running, true);
 
-	const saved = JSON.parse(fs.readFileSync(path.join(home, ".claude", "settings.local.json"), "utf8"));
-	assert.deepEqual(saved, { permissions: { allow: ["Bash(npm test *)", "Bash(make all)"] } });
+	const saved = JSON.parse(fs.readFileSync(path.join(home, ".pi", "permissions.json"), "utf8"));
+	assert.deepEqual(saved, { allow: ["Bash(npm test *)", "Bash(make all)"] });
 	assert.equal(await pi.allows("bash", { command: "make all; npm test -- a" }), true);
 });
 
@@ -108,7 +108,7 @@ test("rules and protected files count in auto mode", async () => {
 	const questions: [string, object, string][] = [
 		["bash", { command: "git push" }, "Allow this call? One of your permission rules asks about it."],
 		["bash", { command: "echo $(date)" }, "Allow this command? It can't be checked against your deny and ask rules."],
-		["edit", { path: ".claude/settings.json" }, "Allow this edit? The file controls what pi may do."],
+		["edit", { path: "~/.pi/agent/permissions.json" }, "Allow this edit? The file controls what pi may do."],
 		["write", { path: "~/.pi/agent/settings.json" }, "Allow this edit? The file controls what pi may do."],
 		["write", { path: path.join(import.meta.dirname, "modes.ts") }, "Allow this edit? The file controls what pi may do."],
 	];
@@ -127,11 +127,11 @@ test("without a terminal UI only rules and protected files block calls", async (
 	assert.equal(await pi.allows("bash", { command: "npm install" }), true);
 	assert.equal(await pi.allows("edit", { path: "a.txt" }), true);
 	assert.equal(await pi.allows("bash", { command: "git push" }), false);
-	assert.equal(await pi.allows("edit", { path: ".claude/settings.json" }), false);
+	assert.equal(await pi.allows("edit", { path: "~/.pi/agent/permissions.json" }), false);
 });
 
 /** The user has to learn about a rule without effect, but not again for each call. */
-test("problems in the settings files are shown once", async () => {
+test("problems in the rule files are shown once", async () => {
 	const file = writeRules({ deny: ["Write(a)"] });
 	pi = new MockPi([modes]);
 	await pi.allows("read");

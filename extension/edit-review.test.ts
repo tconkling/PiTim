@@ -15,6 +15,7 @@ const { default: editReview } = await import("./edit-review.ts");
 const { default: modes } = await import("./modes.ts");
 
 const LOCK_DIR = path.join(home, ".pi", "ide");
+const RULE_FILE = path.join(home, ".pi", "agent", "permissions.json");
 const YES = "1";
 const YES_FOR_SESSION = "2";
 const NO = "3";
@@ -30,7 +31,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
 	ide.stop();
-	fs.rmSync(path.join(home, ".claude"), { recursive: true, force: true });
+	fs.rmSync(RULE_FILE, { force: true });
 });
 after(() => fs.rmSync(home, { recursive: true, force: true }));
 
@@ -40,11 +41,10 @@ function createFile(name: string, contents: string): string {
 	return filePath;
 }
 
-/** Saves an ask rule in the user's settings. */
+/** Writes the general rule file with one ask rule. */
 function writeAskRule(rule: string): void {
-	const claudeDir = path.join(home, ".claude");
-	fs.mkdirSync(claudeDir, { recursive: true });
-	fs.writeFileSync(path.join(claudeDir, "settings.json"), JSON.stringify({ permissions: { ask: [rule] } }));
+	fs.mkdirSync(path.dirname(RULE_FILE), { recursive: true });
+	fs.writeFileSync(RULE_FILE, JSON.stringify({ ask: [rule] }));
 }
 
 /** Edits made in the IDE reach the disk in the file's own encoding, and the model is told about them. */

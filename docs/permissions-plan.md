@@ -5,7 +5,7 @@
 One repo holds two pi extensions that work alone or together:
 
 - **Edit review** shows each `edit` and `write` in the JetBrains diff viewer, or in the terminal without one.
-- **Modes and permissions** holds the Shift+Tab modes, plan mode, and permission rules read from Claude Code's settings files.
+- **Modes and permissions** holds the Shift+Tab modes, plan mode, and permission rules read from the extension's own files.
 
 A user can turn off the second one and use another package's modes without losing the diff review.
 
@@ -45,7 +45,7 @@ For `edit` and `write`, the first matching line decides:
 
 1. A deny rule matches: deny, in every mode.
 2. Plan mode: deny.
-3. The file controls permissions (Claude Code's settings files, pi's settings, or this extension's own code where pi loads it from): ask, even in auto mode.
+3. The file controls permissions (the two rule files, pi's settings, or this extension's own code where pi loads it from): ask, even in auto mode.
 4. An ask rule matches: ask, even in auto mode.
 5. Auto mode: allow.
 6. Manual mode: ask. Allow rules don't skip the review.
@@ -64,17 +64,30 @@ Details:
 - `read`, `grep`, `find` and `ls` never ask unless a deny or ask rule matches. Claude Code also asks about reads outside the working directory. This extension doesn't.
 - Pi's `tool_search` counts as read-only. It only makes other tools available, and each call to those tools is checked.
 - If the check itself throws, the call is blocked.
-- Without a terminal UI, nobody can answer. A call that an ask rule or a protected file sends to a prompt is blocked. Other calls run, as they do in pi without this extension.
+- Without a terminal UI, nobody can answer. A call is blocked if an ask rule matches it, if it edits a protected file, or if it's a command that can't be checked against the deny and ask rules for `Bash`. In plan mode, every call that would ask is blocked. Other calls run, as they do in pi without this extension.
 
 ### Rules
 
-The rules use [Claude Code's permission syntax](https://code.claude.com/docs/en/permissions). They come from these files, and rules from all of them apply together:
+The rules use [Claude Code's permission syntax](https://code.claude.com/docs/en/permissions), but they come from the extension's own files. The extension doesn't read or write Claude Code's files.
 
-- `~/.claude/settings.json`
-- `.claude/settings.json` in the directory pi was started in, without looking in parent directories, as in Claude Code
-- `.claude/settings.local.json` at the root of the git repository; in a git worktree, that's the root of the main checkout. Outside a repository, on Windows, or if the root is the home directory, it's the directory pi was started in.
+| File | Applies |
+|---|---|
+| General: `permissions.json` in pi's agent directory (`~/.pi/agent` by default) | Everywhere |
+| Repository: `.pi/permissions.json` at the root of the git repository | In that repository. A worktree uses the file of the main checkout. |
 
-The files are read again when they change, so a rule saved in Claude Code applies in pi right away. Allow rules from a repository's `.claude/settings.json` count only if the user trusted that repository in Claude Code: `projects["<root of the main checkout>"].hasTrustDialogAccepted` is `true` in `~/.claude.json`. The same goes for `.claude/settings.local.json` if git tracks it or if `.claude` is a symlink. Otherwise that file is the user's own, and its allow rules count. A repository's deny and ask rules always count. Pi's own project trust doesn't help here, because `ctx.isProjectTrusted()` returns true by default for a repository without `.pi` resources or `.agents/skills`. If a file can't be parsed, the user gets a warning and no rules from it apply.
+Each file holds up to three lists of rules:
+
+```json
+{ "allow": ["Bash(npm test *)"], "ask": ["Bash(git push *)"], "deny": ["Read(.env)"] }
+```
+
+- **Both files apply together.** Deny rules come first, then ask rules, then allow rules, whichever file they're in. A repository can add permissions and restrictions, but it can't lift a general deny or ask rule.
+- **The repository's file is meant to stay out of git.** If it came with the repository, its allow rules are ignored and the user gets a warning, because a cloned repository could otherwise allow its own commands. Its deny and ask rules still apply, because they only restrict. The file counts as part of the repository if git tracks it under any spelling, if `.pi` is a symlink or a submodule, or if git fails.
+- **Outside a repository, only the general file applies.** Without git, nothing shows whether a file in the directory is the user's own.
+- **If git fails**, the closest directory at or above the current one that has a `.git` entry counts as the root.
+- **The files are read again when they change.** If a file can't be parsed, the user gets a warning and no rules from it apply.
+
+Pi has no file called `permissions.json`, and [the files that make it ask about project trust](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md) don't include this one.
 
 Supported rules:
 
@@ -84,7 +97,7 @@ Supported rules:
 | `Bash(npm test)` | That exact command |
 | `Bash(npm test *)`, `Bash(npm test:*)` | `npm test` alone or with arguments |
 | `Bash(git log * main)` | `*` matches any text |
-| `Read(...)`, `Edit(...)` with a path pattern | `//path` is absolute, `~/path` is in the home directory, and other paths are relative as described in Claude Code's documentation. `Edit` rules also cover `write`. A `Read` deny rule also blocks edits to the file. These count only as deny and ask rules, because reads never ask and allow rules don't skip the review of edits. |
+| `Read(...)`, `Edit(...)` with a path pattern | `//path` is absolute, and `~/path` is in the home directory. Every other path starts from the root of the repository, in both files, or from the directory pi was started in outside a repository. In a worktree, that's the root of the worktree, because pi changes the files there. `/path` matches only there. A name such as `.env` and a directory such as `src/**` match at any depth. `Edit` rules also cover `write`. A `Read` deny rule also blocks edits to the file. These count only as deny and ask rules, because reads never ask and allow rules don't skip the review of edits. |
 | `mcp__server__tool`, `mcp__server__*`, `mcp__server` | One MCP tool, or every tool of a server. Deny and ask rules can also use a wildcard in the server name, such as `mcp__*`. |
 
 Pi replaces every character of an MCP tool name other than letters, digits and `_` with `_`. Rule names are converted the same way before matching, except for `*`.
@@ -104,11 +117,26 @@ Rules match the text of a command. They prevent mistakes, but they aren't a secu
 
 ### Saving a rule
 
-The prompt for a command has a "Yes, and don't ask again for" answer that shows the exact rules it saves. It saves one rule for each part of the command that needed approval, in the repository's `.claude/settings.local.json`, and leaves the rest of the file unchanged.
+In manual mode, the prompt for a command can save allow rules, either for this repository or for every repository:
+
+```
+1. Yes
+2. Yes, and don't ask again in PiJetBrainsDiff for Bash(npm test *)
+3. No, and tell pi what to do differently (esc)
+4. Yes, and don't ask again in any repo for Bash(npm test *)
+```
+
+"No" comes before the answer for every repository, so that the broadest answer is the last one.
+
+- The answer for this repository contains the name of the repository's root directory. It saves to the repository's file. It isn't offered outside a repository, or if the allow rules in that file would be ignored.
+- The answer for every repository saves to the general file. It's offered outside a repository too.
+- Both answers show the exact rules they save: one for each part of the command that needed approval. The rest of the file stays unchanged. If the file or its directory doesn't exist, it's created.
+
+The rules to save:
 
 - For programs with subcommands, such as `npm`, `git` or `gh`, the rule covers the subcommand: `Bash(npm test *)`. Some subcommands need the word after them too, as in `Bash(npm run build *)` and `Bash(gh pr view *)`.
-- For any other program, the rule is the exact command.
-- The answer isn't offered for commands that can't be split safely, or outside a git repository. It isn't offered for commands that contain `*` either, because the rule would treat it as a wildcard.
+- For any other program, and for a subcommand that runs another program, such as `docker exec`, the rule is the exact command.
+- Neither answer is offered for commands that can't be split safely. The same goes for commands that contain `*`, because the rule would treat it as a wildcard, and for commands behind `xargs` whose rule would be exact, because it wouldn't show the arguments that `xargs` adds.
 
 ### Edit review in oh-my-pi
 
@@ -155,11 +183,19 @@ Nothing calls this code until stage 3.
 - [x] Add "Yes, and don't ask again for", which saves rules.
 - [x] Update the README: rules, where they come from, what isn't supported, and that they aren't a security boundary.
 
-### Stage 4: rename
+### Stage 4: the extension's own rule files
+
+Each step updates the README for what it changes.
+
+- [x] Read rules from the general file and the repository's file instead of Claude Code's files, and save rules to the repository's file. Remove the code that reads Claude Code's trust. Warn about ignored allow rules in a file that came with the repository. Protect the two new files from edits instead of Claude Code's files. When this lands, remind the user that the rules in Claude Code's files no longer apply in pi, that the ones to keep have to be copied, and that `.pi/permissions.json` has to be added to the global gitignore.
+- [x] Make path patterns start from the root of the repository, in both files.
+- [ ] Add the answer that saves rules for every repository.
+
+### Stage 5: rename
 
 - [ ] Ask the user for the new name. Rename the package and the repository, and update the install instructions. The user's own settings list the extension by path, so tell them what to change.
 
-### Stage 5: edit review in omp
+### Stage 6: edit review in omp
 
 This stage needs only stage 1, so it can run any time after that.
 

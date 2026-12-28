@@ -5,7 +5,7 @@ Shows every `edit` and `write` that pi proposes in a JetBrains IDE's diff viewer
 There are two parts: a pi package (`extension/`) and an IDE plugin (`jetbrains-plugin/`). The package holds two extensions, which work alone or together:
 
 - **Edit review** (`edit-review.ts`) shows each change and waits for your answer.
-- **Modes** (`modes.ts`) adds auto, manual and plan mode on Shift+Tab, and applies the permission rules in Claude Code's settings files.
+- **Modes** (`modes.ts`) adds auto, manual and plan mode on Shift+Tab, and applies your permission rules.
 
 The IDE plugin also serves Claude Code, as a replacement for the Claude Code JetBrains plugin that leaves keyboard focus alone.
 
@@ -49,7 +49,7 @@ Shift+Tab cycles through three modes, shown in the footer. Each session starts i
 - **manual**: each edit is reviewed, in the IDE or in the terminal. Bash commands and other tools ask first, unless they're known to be read-only or an allow rule matches.
 - **plan**: read-only. `edit` and `write` are blocked. Bash commands and other tools that aren't known to be read-only ask first, whatever your allow rules say.
 
-The files that control permissions are the Claude Code settings files listed below, `~/.claude.json`, pi's `settings.json` files, and the code of these extensions. If you work on the extensions, edits to them ask in auto mode too. To avoid that, turn the modes off in the checkout.
+The files that control permissions are the rule files listed below, pi's `settings.json` files, and the code of these extensions. If you work on the extensions, edits to them ask in auto mode too. To avoid that, turn the modes off in the checkout.
 
 Without a terminal UI (such as `pi -p`), nobody can answer. Calls that an ask rule matches and edits to files that control permissions are blocked. If you have any deny or ask rules for `Bash`, so is a command that can't be checked, such as one with `$(...)` or `> file`. Other calls run.
 
@@ -63,13 +63,26 @@ Pi reserves Shift+Tab for cycling the thinking level, and skips the modes extens
 
 ### Permission rules
 
-The rules use [Claude Code's syntax](https://code.claude.com/docs/en/permissions), and both programs read them from the same files:
+The rules come from two files:
 
-- `~/.claude/settings.json`
-- `.claude/settings.json` in the directory you start pi in
-- `.claude/settings.local.json` at the root of the git repository, or of the main checkout if you're in a worktree
+- `~/.pi/agent/permissions.json` applies everywhere.
+- `.pi/permissions.json` at the root of a git repository applies in that repository. In a worktree, it's the file of the main checkout.
 
-A change to these files applies right away. Allow rules from a repository's `settings.json` count only if you accepted Claude Code's trust dialog for that repository. The same goes for `settings.local.json` if the repository contains it.
+Each file has up to three lists:
+
+```json
+{
+  "allow": ["Bash(npm test *)"],
+  "ask": ["Bash(git push *)"],
+  "deny": ["Read(.env)"]
+}
+```
+
+Rules from both files apply together. Deny rules come first, then ask rules, then allow rules, so a repository can't lift a general deny or ask rule. A change to these files applies right away.
+
+Keep the repository's file out of git, for example by adding `.pi/permissions.json` to your global gitignore. If git tracks the file, its allow rules are ignored, because a cloned repository could otherwise allow its own commands. Its deny and ask rules still apply.
+
+The rules use [Claude Code's syntax](https://code.claude.com/docs/en/permissions), but Claude Code's own files aren't read.
 
 | Rule | Matches |
 |---|---|
@@ -77,11 +90,13 @@ A change to these files applies right away. Allow rules from a repository's `set
 | `Read(.env)`, `Edit(src/**)` | Files, by gitignore pattern. Only in deny and ask rules. |
 | `mcp__github__get_issue`, `mcp__github` | One MCP tool, every tool of a server |
 
+Paths start from the root of the repository, or of the worktree, wherever in it you start pi. Outside a repository, they start from the directory you start pi in. `.env` and `src/**` match at any depth, and `/src/**` matches only at the root. `~/path` starts from your home directory, and `//path` is an absolute path.
+
 In a gitignore pattern, `[slug]` stands for one of the letters in it. To match a folder called `[slug]`, write `\[slug\]`, with each backslash doubled in JSON: `"Edit(app/\\[slug\\]/**)"`.
 
 Each command of a line such as `npm test && git push` is checked by itself. A command that can't be checked, such as one with `$(...)` or `> file`, asks in manual mode. If you have any deny or ask rules for `Bash`, it asks in auto mode too.
 
-In manual mode, "Yes, and don't ask again for" adds the rules it shows to `settings.local.json`, where Claude Code uses them too. If git doesn't ignore that file yet, add it to `.gitignore`.
+In manual mode, "Yes, and don't ask again for" adds the rules it shows to the repository's file.
 
 These parts of Claude Code's syntax aren't supported: rules for parameters, such as `Bash(run_in_background:true)`, paths that start with `!`, and rules for tools that pi doesn't have. Pi shows a warning for each deny or ask rule that has no effect.
 

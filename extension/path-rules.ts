@@ -3,14 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** The directories that relative patterns start from. */
-export interface PatternBases {
-	// For `path` and `./path`.
-	cwd: string;
-	// For `/path`. It depends on the settings file that contains the rule.
-	settingsDir: string;
-}
-
 /** Follows the symlinks in a path. Parts at the end that don't exist stay as they are. */
 function getRealPath(filePath: string): string {
 	try {
@@ -93,9 +85,12 @@ export function isValidPattern(pattern: string): boolean {
 	}
 }
 
-/** Returns whether the pattern of a deny or ask rule for `Read` or `Edit` matches any of a file's paths. */
-export function matchesPath(pattern: string, filePaths: string[], { cwd, settingsDir }: PatternBases): boolean {
-	let base = cwd;
+/**
+ * Returns whether the pattern of a deny or ask rule for `Read` or `Edit` matches any of a file's paths. Patterns other than
+ * `//path` and `~/path` start from `patternDir`.
+ */
+export function matchesPath(pattern: string, filePaths: string[], patternDir: string): boolean {
+	let base = patternDir;
 	let isAnchored = true;
 	let glob: string;
 	if (pattern.startsWith("//")) {
@@ -105,7 +100,6 @@ export function matchesPath(pattern: string, filePaths: string[], { cwd, setting
 		base = os.homedir();
 		glob = pattern.slice(2);
 	} else if (pattern.startsWith("/")) {
-		base = settingsDir;
 		glob = pattern.slice(1);
 	} else {
 		glob = pattern.replace(/^\.\//, "");

@@ -1,9 +1,13 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { CONFIG_DIR_NAME, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { isValidPattern } from "./path-rules.ts";
 import { parseRule, type PermissionRule, type PermissionRules, RULE_NAMES } from "./permissions.ts";
+
+const RULE_FILE_NAME = "permissions.json";
+
+const RULE_KINDS = ["allow", "ask", "deny"] as const satisfies (keyof PermissionRules)[];
 
 export interface LoadedRules {
 	rules: PermissionRules;
@@ -11,13 +15,12 @@ export interface LoadedRules {
 	warnings: string[];
 }
 
-/** A Claude Code settings file. */
-interface SettingsFile {
-	path: string;
-	// The directory that `/path` patterns in the file start from.
-	patternDir: string;
-	// Whether the file can come with a repository, so its allow rules need the user's trust.
-	isFromRepository(): boolean;
+/** The git repository that pi runs in. */
+interface Repository {
+	// In a worktree, that's the root of the main checkout.
+	root: string;
+	// The path of the repository's own rule file, whether it exists or not.
+	ruleFile: string;
 }
 
 /** Returns what git prints, or undefined if it fails. */
@@ -83,86 +86,66 @@ function getProblem(text: string, rule: PermissionRule | undefined): string | un
 	}
 }
 
-/** Reads the permission rules that apply in a directory from Claude Code's settings files. */
+/** Reads the permission rules that apply in a directory: the general ones, and those of the repository around it. */
 export class RuleFiles {
-	/** The settings files, whether they exist or not. */
+	/** The rule files, whether they exist or not. */
 	readonly paths: string[];
-	/** Where Claude Code stores which projects the user trusts. */
-	readonly trustFile = path.join(os.homedir(), ".claude.json");
-	private readonly files: SettingsFile[];
-	private readonly localFile: SettingsFile;
-	private readonly isInRepository: boolean;
-	// The directory that Claude Code stores the user's trust for.
-	private readonly trustedDir: string;
+	private readonly repository: Repository | undefined;
+	// The directory that path patterns start from. In a worktree, that's its own root, because pi changes the files there.
+	private readonly patternDir: string;
 	private loaded: { stamp: string; result: LoadedRules } | undefined;
 
 	constructor(cwd: string) {
-		const claudeDir = path.join(os.homedir(), ".claude");
 		const root = findRepositoryRoot(cwd);
-		// These are the cases in which Claude Code keeps the local file next to the project's file.
-		const isLocalInCwd = root === undefined || root === os.homedir() || process.platform === "win32";
-		const localDir = isLocalInCwd ? cwd : root;
-		this.isInRepository = root !== undefined;
-		this.trustedDir = root ?? cwd;
-		this.localFile = {
-			path: path.join(localDir, ".claude", "settings.local.json"),
-			patternDir: cwd,
-			isFromRepository: () => this.isInRepository && this.isSupplied(localDir),
-		};
-		this.files = [
-			{ path: path.join(claudeDir, "settings.json"), patternDir: claudeDir, isFromRepository: () => false },
-			{ path: path.join(cwd, ".claude", "settings.json"), patternDir: cwd, isFromRepository: () => true },
-			this.localFile,
-		];
-		// In the home directory, the project's file is the user's own.
-		this.files = this.files.filter((file, i) => this.files.findIndex((other) => other.path === file.path) === i);
-		this.paths = this.files.map((file) => file.path);
+		this.repository = root === undefined ? undefined : { root, ruleFile: path.join(root, CONFIG_DIR_NAME, RULE_FILE_NAME) };
+		this.patternDir = findGitEntryDir(cwd) ?? cwd;
+		const generalFile = path.join(getAgentDir(), RULE_FILE_NAME);
+		this.paths = this.repository === undefined ? [generalFile] : [generalFile, this.repository.ruleFile];
 	}
 
 	/** Returns the current rules. Reads the files again if any of them has changed. */
 	load(): LoadedRules {
-		const stamp = [...this.paths, this.trustFile].map(getStamp).join();
+		const stamp = this.paths.map(getStamp).join();
 		if (this.loaded?.stamp !== stamp) {
 			this.loaded = { stamp, result: this.read() };
 		}
 		return this.loaded.result;
 	}
 
-	/** Returns whether allow rules can be saved for this project and would then apply. */
+	/** Returns whether allow rules can be saved for this repository and would then apply. */
 	canSaveRules(): boolean {
-		return this.isInRepository && (!this.localFile.isFromRepository() || this.isTrusted());
+		return this.repository !== undefined && !isSupplied(this.repository);
 	}
 
-	/** Adds allow rules to the project's local settings file. Throws if the file isn't valid. */
+	/** Adds allow rules to the repository's file. Throws if the file isn't valid, or outside a repository. */
 	saveAllowRules(texts: string[]): void {
-		const { path: filePath } = this.localFile;
-		const { allow } = readLists(filePath);
-		const source = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "{}\n";
-		const settings = JSON.parse(source);
-		settings.permissions = { ...settings.permissions, allow: [...allow, ...texts] };
+		const { ruleFile } = this.repository!;
+		const { allow } = readLists(ruleFile);
+		const source = fs.existsSync(ruleFile) ? fs.readFileSync(ruleFile, "utf8") : "{}\n";
+		const lists = { ...JSON.parse(source), allow: [...allow, ...texts] };
 		const indent = /^[ \t]+/m.exec(source)?.[0] ?? "  ";
-		fs.mkdirSync(path.dirname(filePath), { recursive: true });
-		fs.writeFileSync(filePath, JSON.stringify(settings, null, indent) + (source.endsWith("\n") ? "\n" : ""));
+		fs.mkdirSync(path.dirname(ruleFile), { recursive: true });
+		fs.writeFileSync(ruleFile, JSON.stringify(lists, null, indent) + (source.endsWith("\n") ? "\n" : ""));
 	}
 
 	private read(): LoadedRules {
 		const rules: PermissionRules = { allow: [], ask: [], deny: [] };
 		const warnings: string[] = [];
-		for (const file of this.files) {
+		for (const filePath of this.paths) {
 			let lists: Record<keyof PermissionRules, string[]>;
 			try {
-				lists = readLists(file.path);
+				lists = readLists(filePath);
 			} catch (e) {
-				warnings.push(`None of the permission rules in ${file.path} apply: ${(e as Error).message}`);
+				warnings.push(`None of the permission rules in ${filePath} apply: ${(e as Error).message}`);
 				continue;
 			}
-			const parse = (text: string) => parseRule(text, file.patternDir);
+			const parse = (text: string) => parseRule(text, this.patternDir);
 			for (const kind of ["ask", "deny"] as const) {
 				for (const text of lists[kind]) {
 					const rule = parse(text);
 					const problem = getProblem(text, rule);
 					if (problem !== undefined) {
-						warnings.push(`The ${kind} rule ${text} in ${file.path} has no effect in pi: ${problem}.`);
+						warnings.push(`The ${kind} rule ${text} in ${filePath} has no effect in pi: ${problem}.`);
 					} else {
 						rules[kind].push(rule!);
 					}
@@ -170,38 +153,34 @@ export class RuleFiles {
 			}
 			// An allow rule that pi can't apply needs no warning, because the call asks.
 			const allowRules = lists.allow.map(parse).filter((rule) => rule !== undefined);
-			if (allowRules.length > 0 && (!file.isFromRepository() || this.isTrusted())) {
+			// A cloned repository could otherwise allow its own commands.
+			const isIgnored = allowRules.length > 0 && filePath === this.repository?.ruleFile && isSupplied(this.repository);
+			if (isIgnored) {
+				warnings.push(`The allow rules in ${filePath} don't apply, because git tracks the file or can't tell whether it does.`);
+			} else {
 				rules.allow.push(...allowRules);
 			}
 		}
 		return { rules, warnings };
 	}
 
-	/** Returns whether the user accepted Claude Code's trust dialog for this project. */
-	private isTrusted(): boolean {
-		try {
-			return JSON.parse(fs.readFileSync(this.trustFile, "utf8")).projects?.[this.trustedDir]?.hasTrustDialogAccepted === true;
-		} catch {
-			return false;
-		}
-	}
+}
 
-	/** Returns whether the local settings file came with the repository instead of being the user's own. */
-	private isSupplied(localDir: string): boolean {
-		const claudeDir = path.join(localDir, ".claude");
-		if (fs.lstatSync(claudeDir, { throwIfNoEntry: false })?.isSymbolicLink()) {
-			return true;
-		}
-		const trackedNames = runGit(localDir, "ls-files", "-z", "--", ":(icase).claude")?.split("\0").filter((name) => name !== "");
-		if (trackedNames === undefined) {
-			// If git fails, the file counts as supplied.
-			return true;
-		}
-		// Files are compared instead of names, because the file system can open a file under a name that git doesn't track.
-		// Git lists a submodule as its directory, without the files in it.
-		const suppliedPaths = [claudeDir, path.join(claudeDir, "settings.local.json")];
-		return trackedNames.some((name) => suppliedPaths.some((supplied) => isSameFile(supplied, path.join(localDir, name))));
+/** Returns whether a repository's rule file came with the repository instead of being the user's own. */
+function isSupplied({ root, ruleFile }: Repository): boolean {
+	const configDir = path.dirname(ruleFile);
+	if (fs.lstatSync(configDir, { throwIfNoEntry: false })?.isSymbolicLink()) {
+		return true;
 	}
+	const trackedNames = runGit(root, "ls-files", "-z", "--", `:(icase)${CONFIG_DIR_NAME}`)?.split("\0").filter((name) => name !== "");
+	if (trackedNames === undefined) {
+		// If git fails, the file counts as supplied.
+		return true;
+	}
+	// Files are compared instead of names, because the file system can open a file under a name that git doesn't track.
+	// Git lists a submodule as its directory, without the files in it.
+	const suppliedPaths = [configDir, ruleFile];
+	return trackedNames.some((name) => suppliedPaths.some((supplied) => isSameFile(supplied, path.join(root, name))));
 }
 
 /** Returns whether two paths lead to the same existing file or directory. */
@@ -216,16 +195,23 @@ function getStamp(filePath: string): string {
 	return stats === undefined ? "" : `${stats.ino}:${stats.size}:${stats.mtimeMs}`;
 }
 
-/** Returns the rules in a settings file, as written. Throws if the file isn't valid. */
+/** Returns the rules in a rule file, as written. Throws if the file isn't valid. */
 function readLists(filePath: string): Record<keyof PermissionRules, string[]> {
 	if (!fs.existsSync(filePath)) {
 		return { allow: [], ask: [], deny: [] };
 	}
-	const permissions = JSON.parse(fs.readFileSync(filePath, "utf8"))?.permissions ?? {};
+	const lists: unknown = JSON.parse(fs.readFileSync(filePath, "utf8"));
+	if (typeof lists !== "object" || lists === null || Array.isArray(lists)) {
+		throw new Error("the file doesn't contain a JSON object");
+	}
+	const unknownKey = Object.keys(lists).find((key) => !(RULE_KINDS as readonly string[]).includes(key));
+	if (unknownKey !== undefined) {
+		throw new Error(`"${unknownKey}" isn't one of the lists ${RULE_KINDS.join(", ")}`);
+	}
 	const getList = (kind: keyof PermissionRules): string[] => {
-		const list: unknown = permissions[kind] ?? [];
+		const list: unknown = (lists as Partial<Record<keyof PermissionRules, unknown>>)[kind] ?? [];
 		if (!Array.isArray(list) || !list.every((text) => typeof text === "string")) {
-			throw new Error(`permissions.${kind} isn't a list of strings`);
+			throw new Error(`${kind} isn't a list of strings`);
 		}
 		return list;
 	};

@@ -128,7 +128,7 @@ export default function (pi: ExtensionAPI) {
 		return decide(call, { mode, rules: ruleFiles.load().rules, cwd, protectedPaths });
 	}
 
-	/** Shows the problems in the settings files, once until they change. */
+	/** Shows the problems in the rule files, once until they change. */
 	function showWarnings(ctx: ExtensionContext): void {
 		const warnings = ruleFiles.load().warnings.join("\n");
 		if (warnings !== shownWarnings) {
@@ -214,7 +214,6 @@ export default function (pi: ExtensionAPI) {
 		ruleFiles = new RuleFiles(cwd);
 		protectedPaths = [
 			...ruleFiles.paths,
-			ruleFiles.trustFile,
 			path.join(getAgentDir(), "settings.json"),
 			path.join(cwd, CONFIG_DIR_NAME, "settings.json"),
 			// This extension's own code.
