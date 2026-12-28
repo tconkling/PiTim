@@ -2,7 +2,17 @@
 
 Shows every `edit` and `write` that pi proposes in a JetBrains IDE's diff viewer, and applies it only when you accept.
 
-## Use
+There are two parts: a pi extension (`extension/`) and an IDE plugin (`jetbrains-plugin/`). The plugin also serves Claude Code, as a replacement for the Claude Code JetBrains plugin that leaves keyboard focus alone.
+
+## Install the plugin
+
+Build it with `./gradlew buildPlugin` in `jetbrains-plugin/`. This needs JDK 21 or later, for example `JAVA_HOME=/Applications/Rider.app/Contents/jbr/Contents/Home`. Install the zip from `jetbrains-plugin/build/distributions/` with Settings | Plugins | ⚙ | Install Plugin from Disk, then restart the IDE. It runs in any IntelliJ-based IDE from 2026.1 on, Rider included.
+
+To use it with Claude Code, disable the Claude Code [Beta] plugin. While that plugin is enabled, this one serves only pi.
+
+Open a new terminal tab after installing. Terminals opened earlier don't have the environment variables that select their own window.
+
+## Use with pi
 
 ```
 pi -e ~/export/PiJetBrainsDiff
@@ -10,15 +20,17 @@ pi -e ~/export/PiJetBrainsDiff
 
 or add the directory to `extensions` in `~/.pi/agent/settings.json`. `/ide-diff` reports which IDE window is in use; `/ide-diff off` and `/ide-diff on` toggle review for the session.
 
-Without an IDE window whose project holds the file, edits are written directly, as they would be without the extension.
+Answer a diff in the IDE or in pi's prompt, whichever is closer. In pi, 1 accepts, 2 accepts and turns review off for the session, and 3 or Esc rejects and stops the turn so you can say what to do instead.
+
+Edits are written directly, as they would be without the extension, when no IDE window's project holds the file or the IDE can't be reached.
 
 ## How it works
 
 The extension replaces pi's `edit` and `write` tools with the built-in ones plus custom file operations. The built-in tool computes the new file contents; the custom `writeFile` sends them to the IDE and waits:
 
-- **Accept**: writes the contents the IDE returns, including your edits in the diff. If you edited, the tool result tells the model, with a patch from its proposal to what is on disk.
+- **Accept**, in either place: writes the contents the IDE returns, including your edits in the diff. If you edited, the tool result includes a patch from the model's proposal to what is on disk.
 - **Reject, or close the tab**: the tool fails with "The user rejected this change", and the file is unchanged.
-- **Esc in pi**: closes the diff tab.
+- **The IDE goes away while a diff waits**: the prompt in pi stays open, and only your answer there writes the change. Without a terminal UI the tool fails and the file is unchanged.
 
 A `write` to a new file creates its directories only after you accept.
 
@@ -26,11 +38,11 @@ A `write` to a new file creates its directories only after you accept.
 
 The IDE plugin runs an MCP server over WebSocket, the protocol of the Claude Code JetBrains plugin (`claude-code-jetbrains-plugin` 0.1.17-beta):
 
-- **Discovery.** Each project window writes `<lockDir>/<port>.lock`: `{ workspaceFolders, pid, ideName, transport: "ws", authToken }`. The plugin sets an env var holding the port in every terminal it opens. The extension uses the window named by that env var when its workspace holds the file, else the window with the most specific workspace folder holding it.
+- **Discovery.** Each project window runs one server for pi and one for Claude Code. Each server writes `<lockDir>/<port>.lock`: `{ workspaceFolders, pid, ideName, transport: "ws", authToken }`. The plugin sets an env var holding the port in every terminal it opens. The extension uses the window named by that env var when its workspace holds the file, else the window with the most specific workspace folder holding it.
 
-  | Plugin | Lock dir | Port env var | Auth header |
+  | Client | Lock dir | Port env var | Auth header |
   |---|---|---|---|
-  | pi (`jetbrains-plugin/`) | `~/.pi/ide` | `PI_IDE_PORT` | `X-Pi-Ide-Authorization` |
+  | pi | `~/.pi/ide` | `PI_IDE_PORT` | `X-Pi-Ide-Authorization` |
   | Claude Code | `~/.claude/ide` | `CLAUDE_CODE_SSE_PORT` | `X-Claude-Code-Ide-Authorization` |
 
 - **Connection.** `ws://127.0.0.1:<port>/`, subprotocol `mcp`, auth header carrying `authToken`. Then MCP `initialize` and `notifications/initialized`. The server sends `ping` requests while a diff waits and gives up on a client that doesn't answer them.
@@ -39,36 +51,43 @@ The IDE plugin runs an MCP server over WebSocket, the protocol of the Claude Cod
   - reject or tab closed: `content: [{ text: "DIFF_REJECTED" }]`
 
   The plugin never writes the file. `new_file_contents` must use LF line breaks and carry no BOM: an IntelliJ document refuses `\r` ("Wrong line separators"). The extension restores the file's BOM and CRLF endings when it writes.
-- **`close_tab`** `{ tab_name }` closes a diff.
+- **`close_tab`** `{ tab_name }` closes a diff, or an open file given its path.
+- **`resolve_diff`** `{ tab_name, verdict }` accepts or rejects a diff as its buttons do. Only pi's server has it.
+- **`openFile`, `open_files`, `get_all_opened_file_paths`, `reformat_file`, `getDiagnostics`** work as in the Claude Code plugin, except that opening a file never takes focus, even with `makeFrontmost`.
+- **Notifications to Claude Code**: `selection_changed` when the selection or the selected editor changes, and `at_mentioned` from the Send to Claude Code action (Ctrl+Alt+K; Cmd+Option+K on macOS).
 
-The Claude Code plugin also offers `openFile`, `open_files`, `get_all_opened_file_paths`, `reformat_file` and `getDiagnostics`.
-
-## Focus: what the pi plugin must do differently
+## Focus
 
 The Claude Code plugin opens each diff with `DiffManagerEx.showDiffBuiltin` and then calls `requestFocus()` on a button. Observed in Rider, with pi in the project's terminal:
 
 - The diff takes keyboard focus from the terminal the moment it opens.
 - When you are working in another project window, the diff's project window comes to the front, and keystrokes meant for the other window go into the diff's editable pane.
 
-The pi plugin shows each diff at once, looking as it does in the Claude plugin, but never moves keyboard focus and never raises a window:
+This plugin shows each diff at once, but never takes keyboard focus for it and never raises a window:
 
 - **The diff opens as the selected editor tab** in its project's window, so it is visible immediately. It opens with `requestFocus = false`, so the keyboard stays in the terminal or wherever you were typing.
-- **A diff for a project window you are not in opens in that window, which stays behind.** The app icon gets a badge (`AppIcon.setTextBadge`) counting pending diffs in unfocused windows: on the macOS dock icon, on the project's taskbar entry elsewhere. The badge clears when that window gains focus or its diffs are resolved.
+- **A diff for a project window you are not in opens in that window, which stays behind.** The app icon gets a badge counting pending diffs in unfocused windows: on the macOS dock icon, on the project's taskbar entry elsewhere. The badge clears when that window gains focus or its diffs are resolved.
+- **Accept and Reject don't take focus when clicked.** If you clicked into the diff to edit it, focus goes back to where it was before, usually the terminal, when the diff closes.
 
-## The pi plugin
+## Plugin structure
 
-`jetbrains-plugin/` is the IDE side: a Kotlin plugin for any IntelliJ-based IDE from 2026.1 (build 261) on, Rider included. It serves the protocol above with only `openDiff` and `close_tab`, and needs no libraries beyond the platform (its WebSocket server is a small RFC 6455 implementation over a plain socket).
+The plugin needs no libraries beyond the platform. Its WebSocket server is a small RFC 6455 implementation over a plain socket.
 
-- `PiIdeServer`: one per project window. Listens on a free port on 127.0.0.1, writes `~/.pi/ide/<port>.lock` (mode 600; the project folder, its content roots and their real paths), rewrites it when content roots change, deletes it on close or JVM exit, and deletes lock files of dead IDE processes.
+- `IdeServer`: one per project window. Holds an `Endpoint` for each `Flavor` (pi and Claude Code) and rewrites their lock files when content roots change.
+- `Endpoint`: listens on a free port on 127.0.0.1. Writes its lock file (mode 600; the project folder, its content roots and their real paths), deletes it on close or JVM exit, and deletes lock files of dead IDE processes.
 - `McpConnection`: JSON-RPC over one WebSocket. Pings the client every 10 s while a diff waits and drops it after 35 s of silence; a dropped or closed client's diffs close.
+- `Tools`: every tool except `openDiff`.
 - `DiffReviews`: opens each diff as a `ChainDiffVirtualFile` with `FileEditorManager.openFile(file, focusEditor = false)`. Left: the file as the IDE has it (empty for a new file), read-only. Right: the proposal, editable. Accept and Reject sit in the diff toolbar and in a one-row panel under the diff. A second `openDiff` with a tab name already open replaces that diff, which answers `DIFF_REJECTED`.
 - `PendingBadge`: the badge. `AppIcon.setErrorBadge` does nothing while any window of the IDE is active, so on macOS it sets the dock badge through `java.awt.Taskbar`, elsewhere it calls `AppIcon`'s per-frame `_setTextBadge` by reflection.
-- `PiTerminalCustomizer`: a `ShellExecOptionsCustomizer` (optional dependency on the terminal plugin) that sets `PI_IDE_PORT`.
-
-Build with `./gradlew buildPlugin` in `jetbrains-plugin/` (needs a JDK 21+, e.g. `JAVA_HOME=/Applications/Rider.app/Contents/jbr/Contents/Home`). The plugin is `jetbrains-plugin/build/distributions/pi-jetbrains-diff-0.1.0.zip`; install it with Settings | Plugins | ⚙ | Install Plugin from Disk. `./gradlew runLocalIde -PlocalIde=/Applications/Rider.app -PopenProject=<dir>` runs it in a sandboxed copy of an installed IDE.
+- `PiTerminalCustomizer`: a `ShellExecOptionsCustomizer` (optional dependency on the terminal plugin) that sets the port variables. For Claude Code it also sets `ENABLE_IDE_INTEGRATION`, and `CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL` to keep Claude Code from installing its own plugin.
+- `SelectionNotifier` and `SendToClaudeAction`: the notifications to Claude Code.
+- `FileLinkFilter`: makes file references in terminal output clickable, such as `Write(notes.md)` and `src/Main.kt:10-20`.
 
 ## Development
 
-- `probe.mjs` talks to the Claude Code plugin: `node probe.mjs list` lists the IDE's tools; `node probe.mjs diff <file> <contents>` opens one diff and prints the answer.
+- `npm test` type-checks the extension and tests it against a mock IDE.
+- `./gradlew test` in `jetbrains-plugin/` tests the plugin in a headless IDE. Focus, window order and the badge need a real desktop, so check those by hand.
+- `./gradlew runLocalIde -PlocalIde=/Applications/Rider.app -PopenProject=<dir>` in `jetbrains-plugin/` runs the plugin in a sandboxed copy of an installed IDE.
+- `probe.mjs` connects to the first server in `~/.claude/ide`: `node probe.mjs list` lists the IDE's tools; `node probe.mjs diff <file> <contents>` opens one diff and prints the answer.
 - `harness.ts`: `node harness.ts` drives the overridden tools against the live IDE through three manual cases (CRLF+BOM edit, new file, closed tab).
-- `npx tsc -p .` type-checks. `node_modules/@earendil-works/pi-coding-agent` must link to a pi install for that and for the harness.
+- `node_modules/@earendil-works/pi-coding-agent` and `node_modules/@earendil-works/pi-tui` must link to a pi install for the tests and the harness.
