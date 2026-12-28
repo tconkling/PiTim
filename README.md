@@ -43,7 +43,7 @@ Without the modes, no permission rules apply, and every edit is reviewed until y
 
 ### Modes
 
-Shift+Tab cycles through three modes, shown in the footer. Each session starts in manual mode.
+Shift+Tab cycles through three modes, shown in the footer. A session starts in manual mode, or in plan mode if you resume or reload it in plan mode.
 
 - **auto**: everything runs without asking, except what your deny and ask rules match and edits to files that control permissions.
 - **manual**: each edit is reviewed, in the IDE or in the terminal. Bash commands and other tools ask first, unless they're known to be read-only or an allow rule matches.

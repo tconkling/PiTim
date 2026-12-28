@@ -257,6 +257,17 @@ test("exit_plan is active only in plan mode", () => {
 	assert.deepEqual(pi.activeTools, ["read", "bash", "edit", "write"]);
 });
 
+/** Pi restores `exit_plan`, and removing it would also drop the MCP tools that wait for their server. */
+test("a session that ended in plan mode starts in plan mode", () => {
+	pi.pressShiftTab();
+	const planTools = pi.activeTools;
+
+	pi.startSession();
+
+	assert.deepEqual(pi.activeTools, planTools);
+	assert.match(pi.startRun().edit_mode, /^Plan mode is active/);
+});
+
 /** Feedback goes to the model in the same turn, so it can revise the plan, and files stay protected. */
 test("typing what to change sends the feedback in plan mode", async () => {
 	pi.pressShiftTab();

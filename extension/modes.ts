@@ -234,7 +234,9 @@ export default function (pi: ExtensionAPI) {
 			// This extension's own code.
 			path.dirname(fileURLToPath(import.meta.url)),
 		];
-		setMode(mode, ctx);
+		// Pi restores the tools of a session that ended in plan mode. Deactivating one of them would also drop the MCP tools
+		// that wait for their server to connect.
+		setMode(pi.getActiveTools().includes(EXIT_PLAN_TOOL) ? "plan" : mode, ctx);
 		showWarnings(ctx);
 	});
 

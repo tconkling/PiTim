@@ -50,7 +50,15 @@ export class MockPi {
 		},
 	};
 
+	private readonly extensions: ((pi: ExtensionAPI) => void)[];
+
 	constructor(extensions: ((pi: ExtensionAPI) => void)[]) {
+		this.extensions = extensions;
+		this.startSession();
+	}
+
+	/** Loads the extensions anew and starts a session with the tools that are active, as after `/reload` or a resume. */
+	startSession(): void {
 		const api = {
 			registerTool: (tool: any) => this.tools.set(tool.name, tool),
 			registerCommand: (name: string, command: any) => this.commands.set(name, command),
@@ -61,7 +69,7 @@ export class MockPi {
 			getAllTools: () => [{ name: "docs_search", annotations: { readOnlyHint: true } }, { name: "docs_update" }],
 			events: createEventBus(),
 		};
-		extensions.forEach((extension) => extension(api as any));
+		this.extensions.forEach((extension) => extension(api as any));
 		this.handlers.get("session_start")?.({}, this.ctx);
 	}
 
