@@ -74,6 +74,31 @@ intellijPlatform {
     }
 }
 
+// Writes `updatePlugins.xml`, the file an IDE reads to find the plugin's latest version and its zip.
+// Both files belong in the GitHub release for the tag `plugin-v<version>`.
+val generateUpdatePluginsXml by tasks.registering {
+    dependsOn(tasks.buildPlugin)
+    val plugin = intellijPlatform.pluginConfiguration
+    val zipName = tasks.buildPlugin.flatMap { it.archiveFileName }
+    val xml = provider {
+        val version = plugin.version.get()
+        """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plugins>
+            <plugin id="${plugin.id.get()}" version="$version"
+                    url="https://github.com/tconkling/PiTim/releases/download/plugin-v$version/${zipName.get()}">
+                <name>${plugin.name.get()}</name>
+                <idea-version since-build="${plugin.ideaVersion.sinceBuild.get()}"/>
+            </plugin>
+        </plugins>
+        """.trimIndent() + "\n"
+    }
+    val xmlFile = layout.buildDirectory.file("distributions/updatePlugins.xml")
+    inputs.property("xml", xml)
+    outputs.file(xmlFile)
+    doLast { xmlFile.get().asFile.writeText(xml.get()) }
+}
+
 // Runs the plugin in a sandboxed installed IDE, e.g.
 // `./gradlew runLocalIde -PlocalIde=/Applications/Rider.app -PopenProject=/path/to/project`.
 val runLocalIde by intellijPlatformTesting.runIde.registering {
