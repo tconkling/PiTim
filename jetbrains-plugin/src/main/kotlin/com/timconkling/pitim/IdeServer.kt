@@ -53,7 +53,7 @@ class IdeServer(val project: Project) : Disposable {
      * Opens the servers and writes their lock files. Returns once the lock files exist, even if another thread started
      * the servers.
      */
-    fun start() = synchronized(startLock) {
+    fun start(): Unit = synchronized(startLock) {
         synchronized(this) {
             if (started || disposed || project.isDisposed) return
             started = true
