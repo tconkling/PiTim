@@ -11,7 +11,14 @@ The IDE plugin also serves Claude Code, as a replacement for the Claude Code Jet
 
 ## Install the plugin
 
-Build it with `./gradlew buildPlugin` in `jetbrains-plugin/`. This needs JDK 21 or later, for example `JAVA_HOME=/Applications/Rider.app/Contents/jbr/Contents/Home`. Install the zip from `jetbrains-plugin/build/distributions/` with Settings | Plugins | ⚙ | Install Plugin from Disk, then restart the IDE. It runs in any IntelliJ-based IDE from 2026.1 on, Rider included.
+The plugin is called PiTim Diff Review. It runs in any IntelliJ-based IDE from 2026.1 on, such as Rider, IDEA, PyCharm and WebStorm.
+
+1. In Settings | Plugins | ⚙ | Manage Plugin Repositories, add `https://github.com/tconkling/PiTim/releases/latest/download/updatePlugins.xml`.
+2. Search for PiTim Diff Review in the Marketplace tab, install it, and restart the IDE.
+
+The IDE then offers new versions like any other plugin's updates.
+
+To build it yourself instead, run `./gradlew buildPlugin` in `jetbrains-plugin/`. This needs JDK 21 or later, for example `JAVA_HOME=/Applications/Rider.app/Contents/jbr/Contents/Home`. Install the zip from `jetbrains-plugin/build/distributions/` with Settings | Plugins | ⚙ | Install Plugin from Disk, then restart the IDE.
 
 To use it with Claude Code, disable the Claude Code [Beta] plugin. While that plugin is enabled, this one serves only pi.
 
@@ -179,6 +186,15 @@ The plugin needs no libraries beyond the platform. Its WebSocket server is a sma
 - `./gradlew verifyPlugin -PverifyIdes=/Applications/Rider.app,/Applications/WebStorm.app` in `jetbrains-plugin/` checks that the platform classes and methods the plugin uses exist in those IDEs, and in the one it compiles against. Run it before a release, with every IDE you have installed.
 - `./gradlew runLocalIde -PlocalIde=/Applications/Rider.app -PopenProject=<dir>` in `jetbrains-plugin/` runs the plugin in a sandboxed copy of an installed IDE.
 - `probe.mjs` connects to the first server in `~/.claude/ide`: `node probe.mjs list` lists the IDE's tools; `node probe.mjs diff <file> <contents>` opens one diff and prints the answer.
+
+### Release the plugin
+
+1. Change `pluginVersion` in `jetbrains-plugin/gradle.properties`, run `verifyPlugin`, and commit.
+2. Push the commit, then push a tag with the same version, such as `plugin-v0.1.0`.
+
+The `release-plugin.yml` workflow tests and builds the plugin, then publishes a GitHub release with the zip and `updatePlugins.xml`. It fails if the tag and `pluginVersion` differ.
+
+IDEs read `updatePlugins.xml` from the repository's latest release. If you publish a release of anything else in this repository, don't mark it as the latest, or IDEs won't find the plugin.
 
 ## License
 

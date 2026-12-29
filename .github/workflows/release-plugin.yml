@@ -1,0 +1,55 @@
+# Builds the JetBrains plugin from a `plugin-v<version>` tag and publishes it as a GitHub release.
+# IDEs install and update the plugin from the latest release's `updatePlugins.xml`.
+name: Release plugin
+
+on:
+  push:
+    tags: ["plugin-v*"]
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    working-directory: jetbrains-plugin
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # `updatePlugins.xml` links to the release for `pluginVersion`. Under any other tag, that link is broken.
+      - name: Check that the tag matches pluginVersion
+        run: |
+          if ! grep -qxF "pluginVersion = ${GITHUB_REF_NAME#plugin-v}" gradle.properties; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match $(grep pluginVersion gradle.properties) in gradle.properties"
+            exit 1
+          fi
+
+      # The IDE that the plugin compiles against takes several gigabytes.
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@v2.0.0
+        with:
+          preinstalled-runtimes: false
+          large-packages: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Test and build
+        run: ./gradlew test generateUpdatePluginsXml --console=plain
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "build/distributions/pitim-${GITHUB_REF_NAME#plugin-v}.zip" \
+            build/distributions/updatePlugins.xml \
+            --verify-tag --latest --generate-notes \
+            --title "PiTim Diff Review ${GITHUB_REF_NAME#plugin-v}"
