@@ -1,4 +1,4 @@
-package dev.pi.jetbrainsdiff
+package com.timconkling.pitim
 
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState

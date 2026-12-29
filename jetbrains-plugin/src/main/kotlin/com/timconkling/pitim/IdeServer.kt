@@ -1,4 +1,4 @@
-package dev.pi.jetbrainsdiff
+package com.timconkling.pitim
 
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject

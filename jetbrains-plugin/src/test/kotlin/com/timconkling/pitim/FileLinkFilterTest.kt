@@ -1,4 +1,4 @@
-package dev.pi.jetbrainsdiff
+package com.timconkling.pitim
 
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.testFramework.junit5.TestApplication

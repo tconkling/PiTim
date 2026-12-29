@@ -1,4 +1,4 @@
-package dev.pi.jetbrainsdiff
+package com.timconkling.pitim
 
 import com.intellij.diff.DiffContentFactory
 import com.intellij.diff.chains.SimpleDiffRequestChain

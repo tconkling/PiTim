@@ -1,4 +1,4 @@
-package dev.pi.jetbrainsdiff
+package com.timconkling.pitim
 
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream

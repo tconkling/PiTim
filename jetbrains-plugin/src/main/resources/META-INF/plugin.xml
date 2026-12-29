@@ -13,8 +13,8 @@
     <depends optional="true" config-file="pi-terminal.xml">org.jetbrains.plugins.terminal</depends>
 
     <extensions defaultExtensionNs="com.intellij">
-        <postStartupActivity implementation="dev.pi.jetbrainsdiff.PiStartupActivity"/>
-        <consoleFilterProvider implementation="dev.pi.jetbrainsdiff.FileLinkFilterProvider"/>
+        <postStartupActivity implementation="com.timconkling.pitim.PiStartupActivity"/>
+        <consoleFilterProvider implementation="com.timconkling.pitim.FileLinkFilterProvider"/>
         <notificationGroup id="Agent Diff Review" displayType="BALLOON"/>
     </extensions>
 </idea-plugin>

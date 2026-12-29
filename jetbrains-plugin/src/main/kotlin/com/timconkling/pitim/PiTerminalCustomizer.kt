@@ -1,4 +1,4 @@
-package dev.pi.jetbrainsdiff
+package com.timconkling.pitim
 
 import com.intellij.openapi.project.Project
 import org.jetbrains.plugins.terminal.startup.MutableShellExecOptions

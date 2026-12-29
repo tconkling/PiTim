@@ -1,4 +1,4 @@
-package dev.pi.jetbrainsdiff
+package com.timconkling.pitim
 
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.ProjectActivity
