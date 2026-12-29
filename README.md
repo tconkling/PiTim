@@ -176,6 +176,7 @@ The plugin needs no libraries beyond the platform. Its WebSocket server is a sma
 
 - `npm test` type-checks the extensions and tests them against a mock pi and a mock IDE.
 - `./gradlew test` in `jetbrains-plugin/` tests the plugin in a headless IDE. Focus, window order and the badge need a real desktop, so check those by hand.
+- `./gradlew verifyPlugin -PverifyIdes=/Applications/Rider.app,/Applications/WebStorm.app` in `jetbrains-plugin/` checks that the platform classes and methods the plugin uses exist in those IDEs, and in the one it compiles against. Run it before a release, with every IDE you have installed.
 - `./gradlew runLocalIde -PlocalIde=/Applications/Rider.app -PopenProject=<dir>` in `jetbrains-plugin/` runs the plugin in a sandboxed copy of an installed IDE.
 - `probe.mjs` connects to the first server in `~/.claude/ide`: `node probe.mjs list` lists the IDE's tools; `node probe.mjs diff <file> <contents>` opens one diff and prints the answer.
 

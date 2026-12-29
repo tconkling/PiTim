@@ -1,5 +1,6 @@
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
+import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask.FailureLevel
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -24,6 +25,7 @@ dependencies {
             providers.gradleProperty("platformVersion").get(),
         )
         bundledPlugin("org.jetbrains.plugins.terminal")
+        pluginVerifier()
         testFramework(TestFrameworkType.Platform)
         testFramework(TestFrameworkType.JUnit5)
     }
@@ -59,6 +61,15 @@ intellijPlatform {
         ideaVersion {
             sinceBuild = providers.gradleProperty("pluginSinceBuild")
             untilBuild = provider { null }
+        }
+    }
+    // Checks the plugin against the IDE it compiles against and the installed IDEs in `verifyIdes`, e.g.
+    // `./gradlew verifyPlugin -PverifyIdes=/Applications/Rider.app,/Applications/WebStorm.app`.
+    pluginVerification {
+        failureLevel = listOf(FailureLevel.COMPATIBILITY_PROBLEMS)
+        ides {
+            current()
+            providers.gradleProperty("verifyIdes").orNull?.split(",")?.forEach { local(file(it)) }
         }
     }
 }
