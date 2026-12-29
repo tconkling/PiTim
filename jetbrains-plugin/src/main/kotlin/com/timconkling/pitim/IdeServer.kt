@@ -116,10 +116,10 @@ class IdeServer(val project: Project) : Disposable {
     private fun notifyClaudePluginEnabled() {
         if (claudeWarningShown) return
         claudeWarningShown = true
-        NotificationGroupManager.getInstance().getNotificationGroup("Agent Diff Review")
+        NotificationGroupManager.getInstance().getNotificationGroup("PiTim Diff Review")
             .createNotification(
                 "Claude Code [Beta] plugin is enabled",
-                "Disable it in Settings | Plugins and restart, so that Agent Diff Review serves Claude Code.",
+                "Disable it in Settings | Plugins and restart, so that PiTim Diff Review serves Claude Code.",
                 NotificationType.WARNING,
             )
             .notify(project)

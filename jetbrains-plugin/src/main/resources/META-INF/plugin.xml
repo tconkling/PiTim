@@ -1,5 +1,5 @@
 <idea-plugin>
-    <name>Agent Diff Review</name>
+    <name>PiTim Diff Review</name>
     <description><![CDATA[
         Shows every edit that the pi coding agent or Claude Code proposes in the IDE diff viewer, and lets you accept,
         edit or reject it there or in the agent's own prompt. Diffs open as editor tabs without taking keyboard focus or
@@ -15,6 +15,6 @@
     <extensions defaultExtensionNs="com.intellij">
         <postStartupActivity implementation="com.timconkling.pitim.PiStartupActivity"/>
         <consoleFilterProvider implementation="com.timconkling.pitim.FileLinkFilterProvider"/>
-        <notificationGroup id="Agent Diff Review" displayType="BALLOON"/>
+        <notificationGroup id="PiTim Diff Review" displayType="BALLOON"/>
     </extensions>
 </idea-plugin>

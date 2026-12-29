@@ -50,11 +50,11 @@ kotlin {
 intellijPlatform {
     buildSearchableOptions = false
     pluginConfiguration {
-        id = "dev.pi.jetbrains-diff"
-        name = "Agent Diff Review"
+        id = "com.timconkling.pitim"
+        name = "PiTim Diff Review"
         version = project.version.toString()
         vendor {
-            name = "pi"
+            name = "Tim Conkling"
         }
         ideaVersion {
             sinceBuild = providers.gradleProperty("pluginSinceBuild")
